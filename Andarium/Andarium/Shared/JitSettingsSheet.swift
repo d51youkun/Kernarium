@@ -88,6 +88,39 @@ struct JitSettingsSheet: View {
                                 .font(.footnote)
                                 .foregroundStyle(.red)
                         }
+
+                        Divider()
+
+                        Button {
+                            internalDebugger.runExecutableMemorySelfTest()
+                        } label: {
+                            HStack {
+                                Image(systemName: "memorychip")
+                                Text("共通 JIT テストを実行 (実行可能メモリ)")
+                                Spacer()
+                                if internalDebugger.memoryTestStatus == .running {
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(internalDebugger.memoryTestStatus == .running)
+
+                        switch internalDebugger.memoryTestStatus {
+                        case .notTested, .running:
+                            EmptyView()
+                        case .passed(let msg):
+                            Label(msg, systemImage: "checkmark.seal.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.green)
+                        case .interpreterOnly(let msg):
+                            Label(msg, systemImage: "info.circle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        case .failed(let msg):
+                            Label(msg, systemImage: "xmark.octagon.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
                     }
                     .padding(.vertical, 2)
                 } header: {
