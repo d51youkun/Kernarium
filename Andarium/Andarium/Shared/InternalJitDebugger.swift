@@ -4,6 +4,9 @@ import Combine
 import Darwin
 import Foundation
 import Network
+#if canImport(JitBridgeFFI)
+import JitBridgeFFI
+#endif
 
 /// Built-in JIT debugger and JIT self-test utility.
 @MainActor
@@ -16,6 +19,8 @@ final class InternalJitDebugger: ObservableObject {
     @Published private(set) var testStatus: JitTestResult = .notTested
     /// Result of the engine-independent executable-memory probe below.
     @Published private(set) var memoryTestStatus: JitTestResult = .notTested
+    /// Result of the most recent built-in JIT enablement attempt below.
+    @Published private(set) var jitEnableStatus: JitTestResult = .notTested
 
     enum JitTestResult: Equatable {
         case notTested
@@ -85,6 +90,72 @@ final class InternalJitDebugger: ObservableObject {
         } else {
             testStatus = .interpreterOnly("デバッガ未接続・ペアリングファイル未設定 (インタープリタ動作)。")
         }
+    }
+
+    /// Enables JIT with the built-in debugger: the device relaunches this
+    /// app suspended through its own DVT process-control service, the
+    /// debug proxy attaches and detaches, and the relaunched process keeps
+    /// running traced (P_TRACED), which is what permits JIT execution.
+    /// Pairing alone never does this; this call is the missing attach step.
+    func enableBuiltInJit() async {
+        jitEnableStatus = .running
+        guard let pairing = JitPairingManager.shared.activePairing, pairing.isValid else {
+            jitEnableStatus = .failed("有効なペアリングファイルが登録されていません。先にペアリングファイルを取り込んでください。")
+            return
+        }
+        guard let deviceIP = Self.wifiIPv4Address() else {
+            jitEnableStatus = .failed("Wi-Fi の IPv4 アドレスを取得できませんでした。Wi-Fi に接続してから再試行してください。")
+            return
+        }
+        guard let bundleID = Bundle.main.bundleIdentifier else {
+            jitEnableStatus = .failed("このアプリの Bundle ID を取得できませんでした。")
+            return
+        }
+        #if canImport(JitBridgeFFI)
+        let pairingPath = pairing.fileURL.path
+        let outcome: (rc: Int32, pid: UInt64, error: String) = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var result = JitBridgeJitResult()
+                let rc = pairingPath.withCString { pathC in
+                    deviceIP.withCString { ipC in
+                        bundleID.withCString { bundleC in
+                            jit_bridge_enable_jit(pathC, ipC, bundleC, &result)
+                        }
+                    }
+                }
+                let error = result.error.map { String(cString: $0) } ?? ""
+                let pid = result.pid
+                jit_bridge_jit_result_free(&result)
+                continuation.resume(returning: (rc: rc, pid: pid, error: error))
+            }
+        }
+        if outcome.rc == 0 {
+            isReady = true
+            jitEnableStatus = .passed("内蔵JITを有効化しました: デバイスが Andarium をデバッガ付きで再起動しました (PID \(outcome.pid))。この起動中は JIT が有効なはずです。共通 JIT テストで確認してください。")
+        } else {
+            jitEnableStatus = .failed(outcome.error.isEmpty ? "内蔵JITの有効化に失敗しました (\(outcome.rc))。" : outcome.error)
+        }
+        #else
+        jitEnableStatus = .failed("このビルドには内蔵JIT有効化 (JitBridgeFFI) が含まれていません。")
+        #endif
+    }
+
+    /// This device's Wi-Fi (en0) IPv4 address, used to reach the device's
+    /// own lockdown/CoreDeviceProxy endpoint over the local network.
+    nonisolated private static func wifiIPv4Address() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let interface = ptr.pointee
+            guard let addr = interface.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+            guard String(cString: interface.ifa_name) == "en0" else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let address = String(cString: host)
+            if !address.isEmpty { return address }
+        }
+        return nil
     }
 
     /// Engine-independent JIT probe shared by the Android and Windows paths:

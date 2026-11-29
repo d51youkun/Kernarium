@@ -54,6 +54,45 @@ struct JitSettingsSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Button {
                             Task {
+                                await internalDebugger.enableBuiltInJit()
+                            }
+                        } label: {
+                            HStack {
+                                Image(systemName: "bolt.fill")
+                                Text("内蔵JITを有効化")
+                                Spacer()
+                                if internalDebugger.jitEnableStatus == .running {
+                                    ProgressView()
+                                }
+                            }
+                        }
+                        .disabled(internalDebugger.jitEnableStatus == .running || pairingManager.activePairing?.isValid != true)
+
+                        switch internalDebugger.jitEnableStatus {
+                        case .notTested:
+                            EmptyView()
+                        case .running:
+                            Text("デバイスが Andarium をデバッガ付きで再起動しています...")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        case .passed(let msg):
+                            Label(msg, systemImage: "checkmark.seal.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.green)
+                        case .interpreterOnly(let msg):
+                            Label(msg, systemImage: "info.circle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.orange)
+                        case .failed(let msg):
+                            Label(msg, systemImage: "xmark.octagon.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                        }
+
+                        Divider()
+
+                        Button {
+                            Task {
                                 await internalDebugger.runJitSelfTest { await model.testJit() }
                             }
                         } label: {

@@ -111,7 +111,7 @@ utm_dir="$downloads/utm-$utm_version"
 mkdir -p "$utm_dir"
 curl -fsSL -o "$utm_dir/UTM.ipa" "https://github.com/utmapp/UTM/releases/download/$utm_version/UTM.ipa"
 printf '%s  %s\n' '81a01267b5785e10e868e6ad8a471efa66e267fb8f189fd971c6511a48bcc0c5' "$utm_dir/UTM.ipa" | shasum -a 256 -c -
-unzip -q "$utm_dir/UTM.ipa" "Payload/UTM.app/Frameworks/*" "Payload/UTM.app/qemu/edk2-aarch64-code.fd" "Payload/UTM.app/qemu/edk2-arm-vars.fd" "Payload/UTM.app/qemu/efi-virtio.rom" -d "$utm_dir"
+unzip -q "$utm_dir/UTM.ipa" "Payload/UTM.app/Frameworks/*" "Payload/UTM.app/qemu/edk2-aarch64-code.fd" "Payload/UTM.app/qemu/edk2-arm-vars.fd" "Payload/UTM.app/qemu/efi-virtio.rom" "Payload/UTM.app/qemu/keymaps/ja" "Payload/UTM.app/qemu/edk2-licenses.txt" -d "$utm_dir"
 python3 - "$utm_dir/Payload/UTM.app/Frameworks" "$output/Payload/Andarium.app/Frameworks" <<'PY'
 import pathlib, shutil, subprocess, sys
 src_dir, dst_dir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -137,11 +137,14 @@ for name in sorted(seen):
         shutil.copytree(src_dir / name, target, symlinks=True)
 print(f"Bundled {len(seen)} QEMU/UTM frameworks")
 PY
-mkdir -p "$output/Payload/Andarium.app/qemu"
+mkdir -p "$output/Payload/Andarium.app/qemu/keymaps"
 cp "$utm_dir/Payload/UTM.app/qemu/edk2-aarch64-code.fd" \
    "$utm_dir/Payload/UTM.app/qemu/edk2-arm-vars.fd" \
    "$utm_dir/Payload/UTM.app/qemu/efi-virtio.rom" \
+   "$utm_dir/Payload/UTM.app/qemu/edk2-licenses.txt" \
    "$output/Payload/Andarium.app/qemu/"
+cp "$utm_dir/Payload/UTM.app/qemu/keymaps/ja" \
+   "$output/Payload/Andarium.app/qemu/keymaps/"
 rm -rf -- "$utm_dir"
 
 plist="$output/Payload/Andarium.app/Info.plist"
@@ -151,6 +154,20 @@ plist="$output/Payload/Andarium.app/Info.plist"
 name="Andarium-${tag#andarium-}-$build_number"
 CDPATH= cd -- "$output"
 ditto -c -k --norsrc --keepParent Payload "publish/$name-unsigned.ipa"
+
+# The Windows guest is unusable without the bundled QEMU engine, so fail the
+# build rather than publish an IPA that is missing any of these files.
+ipa_listing=$(unzip -l "publish/$name-unsigned.ipa")
+for required in \
+    "Payload/Andarium.app/Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu" \
+    "Payload/Andarium.app/qemu/edk2-aarch64-code.fd" \
+    "Payload/Andarium.app/qemu/edk2-arm-vars.fd" \
+    "Payload/Andarium.app/qemu/keymaps/ja"; do
+    grep -Fq "$required" <<< "$ipa_listing" || {
+        echo "Release IPA is missing required QEMU file: $required" >&2
+        exit 1
+    }
+done
 git -C "$tree" archive --format=tar.gz --prefix="$name/" \
     --output="$output/publish/$name-source.tar.gz" HEAD
 git -C "$tree" rev-parse HEAD > "publish/$name-source-commit.txt"

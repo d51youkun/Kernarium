@@ -11,6 +11,12 @@ crate-type = ["staticlib"]
 [dependencies]
 idevice = { git = "https://github.com/jkcoxson/idevice.git", rev = "7bd551c16c6dd2e058740d85a2d9399a51a776e9", default-features = false, features = [
   "remote_pairing",
+  "tcp",
+  "core_device_proxy",
+  "tunnel_tcp_stack",
+  "rsd",
+  "dvt",
+  "debug_proxy",
   "aws-lc",
 ] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "fs", "sync", "time"] }

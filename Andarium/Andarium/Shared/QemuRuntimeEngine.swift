@@ -162,7 +162,7 @@ final class QemuRuntimeEngine: ObservableObject {
         }
         #if os(iOS)
         guard InternalJitDebugger.isProcessTraced() else {
-            lastError = "このQEMUビルドの起動には対応デバッガが必要です。ペアリングだけではJITは有効になりません。"
+            lastError = "JIT が有効になっていません。JIT 設定の「内蔵JITを有効化」でデバッガをアタッチしてから再試行してください（ペアリングだけでは有効になりません）。"
             return false
         }
         #endif
