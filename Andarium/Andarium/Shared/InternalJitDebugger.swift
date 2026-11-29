@@ -99,6 +99,12 @@ final class InternalJitDebugger: ObservableObject {
             : .interpreterOnly("共通JITテスト: 実行可能メモリを使えませんでした。デバッガ未接続時は想定内です (P_TRACED=\(Self.isProcessTraced() ? 1 : 0))。")
     }
 
+    nonisolated private static func runtimeSymbol<T>(_ name: String, as type: T.Type) -> T? {
+        // RTLD_DEFAULT is ((void *)-2) on Darwin.
+        guard let raw = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }
+        return unsafeBitCast(raw, to: T.self)
+    }
+
     nonisolated private static func probeExecutableMemory() -> Bool {
         // Executing a freshly written page on an untraced device process
         // would fault instead of failing cleanly, so the call is made only
@@ -113,11 +119,21 @@ final class InternalJitDebugger: ObservableObject {
         guard addr != MAP_FAILED, let addr else { return false }
         defer { munmap(addr, size) }
 
-        pthread_jit_write_protect_np(0)
+        // pthread_jit_write_protect_np is marked unavailable to Swift on
+        // iOS and sys_icache_invalidate is not exposed in Swift's Darwin
+        // overlay, so both are resolved at runtime instead of being
+        // referenced directly.
+        typealias WriteProtectFn = @convention(c) (Int32) -> Void
+        typealias ICacheInvalidateFn = @convention(c) (UnsafeMutableRawPointer?, Int) -> Void
+        guard let writeProtect = Self.runtimeSymbol("pthread_jit_write_protect_np", as: WriteProtectFn.self),
+              let icacheInvalidate = Self.runtimeSymbol("sys_icache_invalidate", as: ICacheInvalidateFn.self)
+        else { return false }
+
+        writeProtect(0)
         let words: [UInt32] = [0x5280_0540, 0xD65F_03C0]
         words.withUnsafeBytes { memcpy(addr, $0.baseAddress, $0.count) }
-        pthread_jit_write_protect_np(1)
-        sys_icache_invalidate(addr, size)
+        writeProtect(1)
+        icacheInvalidate(addr, size)
 
         typealias ProbeFn = @convention(c) () -> Int32
         return unsafeBitCast(addr, to: ProbeFn.self)() == 42
