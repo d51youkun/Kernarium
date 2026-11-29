@@ -34,6 +34,21 @@ struct WindowsHomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
+                // Engine availability: release builds do not ship the QEMU
+                // framework, so settings and ISO import are all they offer.
+                if !manager.qemuEngineAvailable {
+                    Label(
+                        "このビルドには QEMU エンジン (qemu-aarch64-softmmu.framework) が含まれていないため、Windows は起動できません。VM設定と ISO のインポートのみ利用できます。",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.subheadline)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                    .cornerRadius(16)
+                }
+
                 // Header Card
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 14) {
@@ -126,7 +141,7 @@ struct WindowsHomeView: View {
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("マウス / タッチポインタ (USB Tablet)")
-                            Text("仮想マシンの構成項目。現在のビルドでは使用できません。")
+                            Text("絶対座標のポインティングデバイスとして構成します。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -144,7 +159,7 @@ struct WindowsHomeView: View {
                     )) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("日本語キーボード (JIS 106/109)")
-                            Text("仮想マシンの構成項目。現在のビルドでは使用できません。")
+                            Text("QEMU のキーマップを日本語 (-k ja) に構成します。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -198,9 +213,6 @@ struct WindowsHomeView: View {
                         Label("ISO: \(iso)", systemImage: "opticaldisc.fill")
                             .font(.subheadline)
                             .foregroundStyle(.blue)
-                    } else if QemuRuntimeEngine.bundledWindowsISO != nil {
-                        Label("内蔵の Windows 11 ARM64 日本語 ISO", systemImage: "opticaldisc.fill")
-                            .font(.subheadline)
                     } else {
                         Text("Windows 11 ARM64 ISO が未選択です。")
                             .font(.subheadline)

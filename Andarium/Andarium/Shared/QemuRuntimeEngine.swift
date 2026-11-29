@@ -38,10 +38,8 @@ final class QemuRuntimeEngine: ObservableObject {
         return FileManager.default.fileExists(atPath: resURL.path) ? resURL : nil
     }
 
-    /// Present only in a locally packaged build that includes installation media.
-    nonisolated static var bundledWindowsISO: URL? {
-        Bundle.main.url(forResource: "Windows11-arm64-ja-JP", withExtension: "iso", subdirectory: "qemu")
-    }
+    // Installation media is never bundled: the only installer a profile can
+    // boot is the file the user imported and explicitly selected for it.
 
     var isEngineAvailable: Bool {
         Self.qemuBinaryURL() != nil
@@ -144,7 +142,6 @@ final class QemuRuntimeEngine: ObservableObject {
         }
 
         let installer = try profile.isoFileName.map { try mediaURL($0) }
-            ?? (profile.kind == .windows11 ? Self.bundledWindowsISO : nil)
         if let isoURL = installer {
             if FileManager.default.fileExists(atPath: isoURL.path) {
                 args += [

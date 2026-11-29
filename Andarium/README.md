@@ -6,12 +6,14 @@ creates, sizes and erases is the guest. [Kernarium](../Kernarium/README.md)
 stays the developer application for Linux guests and for Android bundles.
 The OS chooser also exposes an experimental ARM64 system-emulation path
 using QEMU and EDK2, separate from Android. Windows installation media is
-imported by the user and is excluded from public packages. For personal
-use, `scripts/package-local-windows-ipa.sh` embeds a local installer into an
-unsigned QEMU-enabled IPA; the Windows profile uses it unless an installer
-was explicitly selected. QEMU's display and
+imported by the user, is never embedded in an IPA or a public package, and
+a profile boots only the installer it explicitly selected. No QEMU
+framework ships in the release build, so that path offers VM settings and
+media import only until an engine is bundled. QEMU's display and
 input are carried over a private Unix socket. Pairing settings are shared;
-the JIT diagnostic checks the Android runtime only.
+the runtime JIT diagnostic checks the Android runtime, and a separate
+executable-memory probe checks the process-wide JIT base both paths rely
+on.
 Andarium also runs on an Apple silicon Mac in Designed for iPad mode, whose
 minimum is macOS 27.0 (`LSMinimumSystemVersion`; the iOS minimum alone would
 map to macOS 26.0), and it
