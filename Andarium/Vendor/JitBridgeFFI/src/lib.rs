@@ -11,10 +11,15 @@ use idevice::dvt::process_control::ProcessControlClient;
 use idevice::dvt::remote_server::RemoteServerClient;
 use idevice::pairing_file::PairingFile;
 use idevice::provider::TcpProvider;
-use idevice::remote_pairing::{PairableHost, PairableHostInfo, RpPairingFile, RpPairingSocket};
+use idevice::remote_pairing::{
+    PairableHost, PairableHostInfo, RemotePairingClient, RpPairingFile, RpPairingSocket,
+    connect_tls_psk_tunnel_native,
+};
 use idevice::rsd::RsdHandshake;
+use idevice::tcp::adapter::Adapter;
+use idevice::tcp::handle::AdapterHandle;
 use idevice::{IdeviceService, ReadWrite, RsdService};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 pub type JitBridgeReadyCb = Option<
     extern "C" fn(
@@ -290,20 +295,51 @@ pub unsafe extern "C" fn jit_bridge_enable_jit(
     }
 }
 
-/// Mirrors idevice's `ffi/examples/enable_jit.c` using the Rust APIs:
-/// CoreDeviceProxy tunnel -> software TCP adapter -> RSD handshake ->
-/// launch the app suspended via DVT process control -> attach the debug
-/// proxy to the new PID and detach, leaving the process traced.
+/// Enables JIT for this app, mirroring idevice's `ffi/examples/enable_jit.c`
+/// using the Rust APIs: device tunnel -> software TCP adapter -> RSD
+/// handshake -> launch the app suspended via DVT process control -> attach
+/// the debug proxy to the new PID and detach, leaving the process traced.
+///
+/// The tunnel is established from whichever pairing file the user supplied:
+/// - lockdown PairingFile (.mobiledevicepairing): CoreDeviceProxy tunnel
+///   over the lockdown connection.
+/// - RpPairingFile (rp_pairing_file.plist, created by this app's own
+///   Developer Mode pairing): pair-verify with remotepairingd, then the
+///   TLS-PSK CDTunnel, as in idevice's `tunnel_create_rppairing` FFI.
 async fn run_enable_jit(
     pairing_file_path: String,
     device_ip: String,
     bundle_id: String,
 ) -> Result<u64, String> {
-    let pairing_file = PairingFile::read_from_file(&pairing_file_path)
-        .map_err(|e| format!("failed to read pairing file: {e}"))?;
     let addr: IpAddr = device_ip
         .parse()
         .map_err(|_| "Invalid device IP address.".to_string())?;
+
+    let (adapter, handshake) = match PairingFile::read_from_file(&pairing_file_path) {
+        Ok(pairing_file) => lockdown_tunnel(pairing_file, addr).await?,
+        Err(lockdown_error) => {
+            let mut rp_pairing_file = RpPairingFile::read_from_file(&pairing_file_path)
+                .await
+                .map_err(|rp_error| {
+                    format!(
+                        "failed to read pairing file: {lockdown_error}; \
+                         also not an RpPairingFile: {rp_error}"
+                    )
+                })?;
+            rp_tunnel(&mut rp_pairing_file, addr).await?
+        }
+    };
+
+    finish_enable_jit(adapter, handshake, bundle_id).await
+}
+
+/// Lockdown route: CoreDeviceProxy::connect reaches the device through the
+/// TcpProvider at the lockdown port (62078, LockdownClient::LOCKDOWND_PORT)
+/// and upgrades that connection into the device tunnel.
+async fn lockdown_tunnel(
+    pairing_file: PairingFile,
+    addr: IpAddr,
+) -> Result<(AdapterHandle, RsdHandshake), String> {
     let provider = TcpProvider {
         addr,
         scope_id: None,
@@ -311,9 +347,6 @@ async fn run_enable_jit(
         label: "AndariumJit".to_string(),
     };
 
-    // CoreDeviceProxy::connect reaches the device through this provider at
-    // the lockdown port (62078, LockdownClient::LOCKDOWND_PORT) and upgrades
-    // that connection into the device tunnel.
     let proxy = CoreDeviceProxy::connect(&provider)
         .await
         .map_err(|e| format!("failed to connect to CoreDeviceProxy: {e}"))?;
@@ -328,10 +361,102 @@ async fn run_enable_jit(
         .connect(rsd_port)
         .await
         .map_err(|e| format!("failed to connect to RSD port: {e}"))?;
-    let mut handshake = RsdHandshake::new(rsd_stream)
+    let handshake = RsdHandshake::new(rsd_stream)
         .await
         .map_err(|e| format!("RSD handshake failed: {e}"))?;
 
+    Ok((adapter, handshake))
+}
+
+/// The port remotepairingd listens on for the `_remotepairing._tcp`
+/// service. It is normally learned through Bonjour; 49152 is the standard
+/// listener port (the same fallback StikDebug's RemotePairing port
+/// resolver uses when discovery fails).
+const REMOTE_PAIRING_PORT: u16 = 49152;
+
+/// RemotePairing route: pair-verify the RpPairingFile with remotepairingd,
+/// have the device open a tunnel listener, wrap that connection in the
+/// TLS-PSK CDTunnel keyed by the pair-verify secret, and run the software
+/// TCP stack over it, as in idevice's `tunnel_create_rppairing` FFI and
+/// its `finish_tunnel` helper.
+async fn rp_tunnel(
+    pairing_file: &mut RpPairingFile,
+    addr: IpAddr,
+) -> Result<(AdapterHandle, RsdHandshake), String> {
+    let connect_timeout = Duration::from_secs(20);
+
+    let stream = tokio::time::timeout(
+        connect_timeout,
+        TcpStream::connect(SocketAddr::new(addr, REMOTE_PAIRING_PORT)),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "timed out connecting to RemotePairing service at {addr}:{REMOTE_PAIRING_PORT}"
+        )
+    })?
+    .map_err(|e| {
+        format!("failed to connect to RemotePairing service at {addr}:{REMOTE_PAIRING_PORT}: {e}")
+    })?;
+
+    let socket = RpPairingSocket::new(stream);
+    let mut client = RemotePairingClient::new(socket, "Andarium");
+    client
+        .connect(pairing_file, async || "000000".to_string())
+        .await
+        .map_err(|e| format!("RemotePairing pair-verify failed: {e}"))?;
+
+    let tunnel_port = client
+        .create_tcp_listener()
+        .await
+        .map_err(|e| format!("failed to create tunnel listener: {e}"))?;
+    let tunnel_stream = tokio::time::timeout(
+        connect_timeout,
+        TcpStream::connect(SocketAddr::new(addr, tunnel_port)),
+    )
+    .await
+    .map_err(|_| format!("timed out connecting to tunnel port {tunnel_port}"))?
+    .map_err(|e| format!("failed to connect to tunnel port {tunnel_port}: {e}"))?;
+    let tunnel = connect_tls_psk_tunnel_native(tunnel_stream, client.encryption_key())
+        .await
+        .map_err(|e| format!("failed to establish TLS-PSK tunnel: {e}"))?;
+
+    let client_ip: IpAddr = tunnel
+        .info
+        .client_address
+        .parse()
+        .map_err(|_| "tunnel returned an invalid client address".to_string())?;
+    let server_ip: IpAddr = tunnel
+        .info
+        .server_address
+        .parse()
+        .map_err(|_| "tunnel returned an invalid server address".to_string())?;
+    let mtu = tunnel.info.mtu as usize;
+    let rsd_port = tunnel.info.server_rsd_port;
+
+    let mut adapter = Adapter::new(Box::new(tunnel.into_inner()), client_ip, server_ip);
+    adapter.set_mss(mtu.saturating_sub(60));
+    let mut adapter = adapter.to_async_handle();
+
+    let rsd_stream = adapter
+        .connect(rsd_port)
+        .await
+        .map_err(|e| format!("failed to connect to RSD port: {e}"))?;
+    let handshake = RsdHandshake::new(rsd_stream)
+        .await
+        .map_err(|e| format!("RSD handshake failed: {e}"))?;
+
+    Ok((adapter, handshake))
+}
+
+/// Shared tail of both routes: launch the app suspended through the DVT
+/// remote server, attach the debug proxy to the new PID, and detach so it
+/// resumes running with P_TRACED set.
+async fn finish_enable_jit(
+    mut adapter: AdapterHandle,
+    mut handshake: RsdHandshake,
+    bundle_id: String,
+) -> Result<u64, String> {
     for service in [
         "com.apple.internal.dt.remote.debugproxy",
         "com.apple.instruments.dtservicehub",
