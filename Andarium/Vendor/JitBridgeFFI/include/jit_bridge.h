@@ -47,6 +47,26 @@ int32_t jit_bridge_pair_host(
 
 void jit_bridge_pair_result_free(JitBridgePairResult *res);
 
+typedef struct {
+    char *error;
+    uint64_t pid;
+} JitBridgeJitResult;
+
+/// Enables JIT for the app identified by `bundle_id` on this device:
+/// reads the lockdown pairing file at `pairing_file_path`, opens a
+/// CoreDeviceProxy tunnel to `device_ip`, relaunches the app suspended
+/// through the DVT process-control service, attaches the debug proxy to
+/// the new process and detaches again, which leaves the process traced
+/// (P_TRACED) so it may execute JIT-compiled code.
+/// On success returns 0 and stores the launched process ID in `out->pid`.
+int32_t jit_bridge_enable_jit(
+    const char *pairing_file_path,
+    const char *device_ip,
+    const char *bundle_id,
+    JitBridgeJitResult *out);
+
+void jit_bridge_jit_result_free(JitBridgeJitResult *res);
+
 #ifdef __cplusplus
 }
 #endif

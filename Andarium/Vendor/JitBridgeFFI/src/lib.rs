@@ -5,7 +5,15 @@ use std::net::{IpAddr, SocketAddr};
 use std::ptr;
 use std::time::Duration;
 
+use idevice::core_device_proxy::CoreDeviceProxy;
+use idevice::debug_proxy::{DebugProxyClient, DebugserverCommand};
+use idevice::dvt::process_control::ProcessControlClient;
+use idevice::dvt::remote_server::RemoteServerClient;
+use idevice::pairing_file::PairingFile;
+use idevice::provider::TcpProvider;
 use idevice::remote_pairing::{PairableHost, PairableHostInfo, RpPairingFile, RpPairingSocket};
+use idevice::rsd::RsdHandshake;
+use idevice::{IdeviceService, ReadWrite, RsdService};
 use tokio::net::TcpListener;
 
 pub type JitBridgeReadyCb = Option<
@@ -211,6 +219,175 @@ fn emit_ready(cbs: &Callbacks, service_id: &str, port: u16, host_info: &Pairable
         val_ptrs.as_ptr(),
         records.len(),
     );
+}
+
+#[repr(C)]
+pub struct JitBridgeJitResult {
+    pub error: *mut c_char,
+    pub pid: u64,
+}
+
+impl JitBridgeJitResult {
+    fn empty() -> Self {
+        Self {
+            error: ptr::null_mut(),
+            pid: 0,
+        }
+    }
+}
+
+unsafe fn req_str(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    match CStr::from_ptr(p).to_str() {
+        Ok(s) if !s.is_empty() => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn jit_bridge_enable_jit(
+    pairing_file_path: *const c_char,
+    device_ip: *const c_char,
+    bundle_id: *const c_char,
+    out: *mut JitBridgeJitResult,
+) -> i32 {
+    if out.is_null() {
+        return 2;
+    }
+    *out = JitBridgeJitResult::empty();
+
+    let (Some(pairing_file_path), Some(device_ip), Some(bundle_id)) = (
+        req_str(pairing_file_path),
+        req_str(device_ip),
+        req_str(bundle_id),
+    ) else {
+        (*out).error = cstr("pairing file path, device IP and bundle ID are required");
+        return 2;
+    };
+
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            (*out).error = cstr(format!("failed to start runtime: {e}"));
+            return 1;
+        }
+    };
+
+    match rt.block_on(run_enable_jit(pairing_file_path, device_ip, bundle_id)) {
+        Ok(pid) => {
+            (*out).pid = pid;
+            0
+        }
+        Err(e) => {
+            (*out).error = cstr(e);
+            1
+        }
+    }
+}
+
+/// Mirrors idevice's `ffi/examples/enable_jit.c` using the Rust APIs:
+/// CoreDeviceProxy tunnel -> software TCP adapter -> RSD handshake ->
+/// launch the app suspended via DVT process control -> attach the debug
+/// proxy to the new PID and detach, leaving the process traced.
+async fn run_enable_jit(
+    pairing_file_path: String,
+    device_ip: String,
+    bundle_id: String,
+) -> Result<u64, String> {
+    let pairing_file = PairingFile::read_from_file(&pairing_file_path)
+        .map_err(|e| format!("failed to read pairing file: {e}"))?;
+    let addr: IpAddr = device_ip
+        .parse()
+        .map_err(|_| "Invalid device IP address.".to_string())?;
+    let provider = TcpProvider {
+        addr,
+        scope_id: None,
+        pairing_file,
+        label: "AndariumJit".to_string(),
+    };
+
+    // CoreDeviceProxy::connect reaches the device through this provider at
+    // the lockdown port (62078, LockdownClient::LOCKDOWND_PORT) and upgrades
+    // that connection into the device tunnel.
+    let proxy = CoreDeviceProxy::connect(&provider)
+        .await
+        .map_err(|e| format!("failed to connect to CoreDeviceProxy: {e}"))?;
+    let rsd_port = proxy.tunnel_info().server_rsd_port;
+
+    let adapter = proxy
+        .create_software_tunnel()
+        .map_err(|e| format!("failed to create TCP tunnel adapter: {e}"))?;
+    let mut adapter = adapter.to_async_handle();
+
+    let rsd_stream = adapter
+        .connect(rsd_port)
+        .await
+        .map_err(|e| format!("failed to connect to RSD port: {e}"))?;
+    let mut handshake = RsdHandshake::new(rsd_stream)
+        .await
+        .map_err(|e| format!("RSD handshake failed: {e}"))?;
+
+    for service in [
+        "com.apple.internal.dt.remote.debugproxy",
+        "com.apple.instruments.dtservicehub",
+    ] {
+        if !handshake.services.contains_key(service) {
+            return Err(format!("required RSD service not found: {service}"));
+        }
+    }
+
+    // Launch the app suspended through the DVT remote server.
+    let mut remote_server: RemoteServerClient<Box<dyn ReadWrite>> =
+        RemoteServerClient::connect_rsd(&mut adapter, &mut handshake)
+            .await
+            .map_err(|e| format!("failed to connect to DVT remote server: {e}"))?;
+    // Consume the server's greeting message, as the idevice tools do.
+    remote_server
+        .read_message(0)
+        .await
+        .map_err(|e| format!("failed to read DVT greeting: {e}"))?;
+
+    let pid = {
+        let mut process_control = ProcessControlClient::new(&mut remote_server)
+            .await
+            .map_err(|e| format!("failed to create process control client: {e}"))?;
+        process_control
+            .launch_app(bundle_id, None, None, true, false)
+            .await
+            .map_err(|e| format!("failed to launch app: {e}"))?
+    };
+
+    // Attach the debugger to the suspended process, then detach so it
+    // resumes running with P_TRACED set.
+    let mut debug_proxy = DebugProxyClient::connect_rsd(&mut adapter, &mut handshake)
+        .await
+        .map_err(|e| format!("failed to connect to debug proxy: {e}"))?;
+    debug_proxy
+        .send_command(DebugserverCommand::new(format!("vAttach;{pid:x}"), Vec::new()))
+        .await
+        .map_err(|e| format!("failed to attach to process {pid}: {e}"))?;
+    debug_proxy
+        .send_command(DebugserverCommand::new("D".to_string(), Vec::new()))
+        .await
+        .map_err(|e| format!("failed to detach from process {pid}: {e}"))?;
+
+    Ok(pid)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn jit_bridge_jit_result_free(r: *mut JitBridgeJitResult) {
+    if r.is_null() {
+        return;
+    }
+    if !(*r).error.is_null() {
+        drop(CString::from_raw((*r).error));
+    }
+    *r = JitBridgeJitResult::empty();
 }
 
 #[no_mangle]
