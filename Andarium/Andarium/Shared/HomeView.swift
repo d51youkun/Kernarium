@@ -12,6 +12,8 @@ struct HomeView: View {
     @Namespace private var whatsNewZoom
     let hints: ScreenHints
     var showOSSelection: (() -> Void)? = nil
+    /// Home's Open APK has the Files picker up.
+    @State private var pickingApk = false
 
     var body: some View {
         @Bindable var model = model
@@ -359,7 +361,17 @@ struct HomeView: View {
                     reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
                 )
             }
+            OpenApkButton { pickingApk = true }
             StartButton()
+        }
+        .documentCopyPicker(isPresented: $pickingApk, types: InstallRefusal.pickerTypes) { result in
+            switch result {
+            case .success(let picked):
+                guard let url = picked.urls.first else { return }
+                model.receiveOpenedPackage(url, staged: picked.folder)
+            case .failure(let error):
+                model.documentPickerFailed(error, title: AppModel.installFailure)
+            }
         }
         .frame(maxWidth: wide ? 520 : .infinity)
         .padding(.horizontal, 16)
@@ -417,6 +429,31 @@ struct StartButton: View {
         default: return String(localized: "Start")
         }
     }
+}
+
+/// Opens an app file from Files: Android starts, the app is installed and
+/// then opened, with nothing else for the person to do (`AppModel`'s
+/// `receiveOpenedPackage`). It follows Start's own blocks.
+struct OpenApkButton: View {
+    @Environment(AppModel.self) private var model
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(String(localized: "Open APK\u{2026}"), systemImage: "square.and.arrow.down.on.square")
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .font(.body.weight(.semibold))
+        .foregroundStyle(Color.accentColor)
+        .background(Capsule().strokeBorder(Color.accentColor, lineWidth: 1.5))
+        .opacity(blocked ? 0.4 : 1)
+        .disabled(blocked)
+    }
+
+    private var blocked: Bool { model.testingJit || !model.plan.allowsStart || !model.host.runsGuestGraphics }
 }
 
 /// Home's Info button, the toolbar's trailing item.

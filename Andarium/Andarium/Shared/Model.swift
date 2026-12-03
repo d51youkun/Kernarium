@@ -582,6 +582,12 @@ final class AppModel {
     /// late (the guest's last words arrive on the main actor after the attempt has thrown) is
     /// dropped, so it cannot write over the question's or the retry's overlay.
     @ObservationIgnored private var installAttemptTag = 0
+    /// An app file the person opened with Andarium (in Files, or with Home's
+    /// Open APK) while Android was not running: it is installed, and then
+    /// opened, when the boot it started finishes (`finishBoot`). The folder
+    /// is the pick's copy when the picker made one; it is let go once the
+    /// install has the file.
+    @ObservationIgnored private var pendingOpenedPackage: (url: URL, staged: PickedFolder?)?
     /// How far the current boot has got, from the guest's console.
     var bootTracker = BootTracker()
     /// When the start under way began and whether the boot screen says it is
@@ -1653,7 +1659,7 @@ final class AppModel {
     /// file's security scope is held to the end of the install. `staged` is the
     /// folder of ours that holds a copy the picker made: it is removed at each
     /// refusal and when the install is over, across Install anyway too.
-    func installPicked(_ url: URL, staged: PickedFolder? = nil) {
+    func installPicked(_ url: URL, staged: PickedFolder? = nil, openAfterInstall: Bool = false) {
         guard busy == nil else { return }
         guard fileBrowser?.busy != true else {
             alert = AppAlert(
@@ -1678,6 +1684,12 @@ final class AppModel {
             return
         }
         let detail = size > 0 ? "\(name) \u{00B7} \(Formats.size(bytes: size))" : name
+        // An opened file is opened once it is in: its manifest, read while
+        // the file is held, names the activity Android's launcher opens.
+        // A container (.apks, .xapk, .apkm) is not read: it holds more than
+        // one app part, and those installs end on the result card as before.
+        let launcher = openAfterInstall && InstallRefusal.isPlainApk(fileName: name)
+            ? ApkManifest.read(fromApkAt: url)?.launcher : nil
         runOperation(
             BusyState(title: String(localized: "Installing app"), detail: detail, progress: 0),
             failure: Self.installFailure,
@@ -1710,9 +1722,56 @@ final class AppModel {
                 // the Cancel that came back for an app's data goes.
                 update(BusyUpdate(progress: 1, cancellable: false))
                 try? await Task.sleep(for: .milliseconds(500))
+                // An opened file does not stop at the card: the app it
+                // installed is opened, as soon as the card stands.
+                if let launcher { self.openInstalledApp(launcher) }
                 return ApkInstallResult(outcome: end.outcome, oldAppHint: hint)
             }
         )
+    }
+
+    /// An app file the person opened with Andarium — from Files or another
+    /// app's share sheet, or with Home's Open APK — taken the shortest way
+    /// from the file to the app running: Android running installs it at
+    /// once and opens it; Android stopped is started first, and the file
+    /// waits for the boot it began (`finishBoot`). One file waits at a
+    /// time: a second one opened meanwhile is let go, its copy with it.
+    func receiveOpenedPackage(_ url: URL, staged: PickedFolder? = nil) {
+        if case .running(.normal) = phase {
+            installPicked(url, staged: staged, openAfterInstall: true)
+            return
+        }
+        if pendingOpenedPackage == nil {
+            pendingOpenedPackage = (url, staged)
+        } else {
+            staged?.discard()
+        }
+        if case .home = phase { start(.normal) }
+    }
+
+    /// The boot an opened app file waited for is over: its install begins.
+    private func installPendingOpenedPackage() {
+        guard let pending = pendingOpenedPackage else { return }
+        pendingOpenedPackage = nil
+        installPicked(pending.url, staged: pending.staged, openAfterInstall: true)
+    }
+
+    /// Opens the app an opened file installed: the install's result card
+    /// goes away once it stands, and the app is requested as a Home Screen
+    /// icon requests it. A card that never stands (the install was taken
+    /// over, or the run ended) leaves the app unopened.
+    private func openInstalledApp(_ component: AndroidComponent) {
+        Task { @MainActor [weak self] in
+            for _ in 0..<100 {
+                guard let self else { return }
+                if self.busy?.result != nil {
+                    self.busy = nil
+                    self.requestAndroidApp(component)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
     }
 
     /// The install, as `LegacyInstallFlow` has it: the ordinary attempt first,
@@ -1962,6 +2021,9 @@ final class AppModel {
         // A request to open an Android app that started this boot opens now,
         // and the app list is brought up to date once the guest has settled.
         androidAppsBootFinished(recovery: kind == .recovery)
+        // An app file opened while Android was off is installed now, and
+        // opened once it is in (`receiveOpenedPackage`).
+        if kind != .recovery { installPendingOpenedPackage() }
     }
 
     func powerOff() {

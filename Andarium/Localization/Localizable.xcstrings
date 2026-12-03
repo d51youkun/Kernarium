@@ -8027,6 +8027,29 @@
         }
       }
     },
+    "Open APK…" : {
+      "comment" : "Home's button that picks an app file: Android starts, the app is installed and then opened.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "APKを開く…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开APK…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開APK…"
+          }
+        }
+      }
+    },
     "Open Settings" : {
       "comment" : "A button that opens Andarium's page in the iOS Settings app.",
       "localizations" : {

@@ -86,6 +86,13 @@ final class AndariumSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
         connect(scene)
+        // A file the person opened with Andarium as the scene connected:
+        // an app file goes the shortest way to its app running.
+        for context in options.urlContexts { model?.receiveOpenedPackage(context.url) }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts urlContexts: Set<UIOpenURLContext>) {
+        for context in urlContexts { model?.receiveOpenedPackage(context.url) }
     }
 
     func connect(_ scene: UIWindowScene) {
