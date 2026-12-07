@@ -82,12 +82,11 @@ if [[ -f "$metadata/accepted-aot.env" ]] &&
 fi
 python3 -B android/lineage-24/tools/install-release.py "${install_args[@]}"
 
-for product in apple-gpu-vulkan-experiment ios-network ios-storage ios-compression; do
+for product in apple-gpu-vulkan-experiment ios-network; do
     dependencies/prepare.sh --product "$product"
 done
 dependencies/build-apple-gpu.sh --platform ios
 dependencies/build-ios-network.sh --platform ios
-dependencies/build-ios-zstd.sh
 cmake --preset kernarium-ios-device-android
 cmake --build --preset kernarium-ios-device-android
 Kernarium/scripts/package-ios-frameworks.sh --runtimes android
