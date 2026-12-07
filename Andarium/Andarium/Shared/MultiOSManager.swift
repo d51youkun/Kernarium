@@ -76,7 +76,9 @@ struct MultiOSProfile: Identifiable, Codable, Equatable {
     func qemuArguments(vmDirectory: URL) -> [String] {
         var args: [String] = [
             "qemu-system-aarch64",
-            "-M", "virt,highmem=on",
+            // Keep in sync with QemuRuntimeEngine.buildArguments: Windows
+            // 11 ARM64 requires GICv3, and the installer CD boots first.
+            "-M", "virt,highmem=on,gic-version=3",
             "-cpu", enableJit ? "max" : "cortex-a72",
             "-smp", "\(cpuCores)",
             "-m", "\(memoryMiB)",
@@ -113,13 +115,13 @@ struct MultiOSProfile: Identifiable, Codable, Equatable {
         if let diskFileName {
             let diskPath = vmDirectory.appendingPathComponent(diskFileName).path
             args += ["-drive", "if=none,id=hd0,file=\(diskPath),format=qcow2",
-                     "-device", "nvme,drive=hd0,serial=andarium-nvme"]
+                     "-device", "nvme,drive=hd0,serial=andarium-nvme,bootindex=\(isoFileName == nil ? 0 : 1)"]
         }
 
         if let isoFileName {
             let isoPath = vmDirectory.appendingPathComponent(isoFileName).path
             args += ["-drive", "if=none,id=cd0,media=cdrom,file=\(isoPath)",
-                     "-device", "usb-storage,drive=cd0,bus=xhci.0"]
+                     "-device", "usb-storage,drive=cd0,bus=xhci.0,bootindex=0"]
         }
 
         return args
