@@ -38,8 +38,10 @@ public struct Guest: Equatable, Codable, Sendable {
     /// controller's rumble is the controller's and not governed by it.
     public var haptics: Bool
     /// The person's choice to start Android with root (Magisk), and what the
-    /// application keeps beside it (`RootState`). Off for a new guest and for
-    /// one stored before the switch existed.
+    /// application keeps beside it (`RootState`). On for a new guest
+    /// (`Guest.fresh`): root is the default environment, and the Home switch
+    /// turns it off. A guest stored before the switch existed, or one whose
+    /// stored choice says off, keeps that stored choice.
     public var root = RootState()
     /// Whether iCloud and computer backups include the guest's files. Off by
     /// default: the guest is several GiB that Android can set up again.
@@ -150,11 +152,16 @@ public struct Guest: Equatable, Codable, Sendable {
     /// memory budget is measured for), the default memory at that count, the
     /// default capacity.
     public static func fresh(on host: HostDevice) -> Guest {
-        Guest(
+        var guest = Guest(
             cores: host.processorCount,
             memoryMiB: host.memory.defaultMemoryMiB(vCPUs: host.processorCount),
             capacityGiB: Limits.defaultCapacityGiB
         )
+        // Root is the default environment for a new guest. The switch on
+        // Home remains the person's: turning it off is stored with the
+        // guest and later guests keep that stored choice.
+        guest.root.setOn(true)
+        return guest
     }
 
     /// The processor ruler's choice. Each added vCPU holds more of the

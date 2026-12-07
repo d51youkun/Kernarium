@@ -81,6 +81,17 @@ final class QemuRuntimeEngine: ObservableObject {
 
     /// Builds the full QEMU argument list for booting Windows 11 ARM64 or a generic ARM64 ISO.
     func buildArguments(for profile: MultiOSProfile, vmDirectory: URL, display: URL) throws -> [String] {
+        // Windows 11 checks for a TPM 2.0. The bundled UTM QEMU build ships
+        // no swtpm backend process, so there is no honest way to attach one
+        // in-process: fail explicitly rather than pretend a TPM exists.
+        // (Hypervisor.framework is unavailable without the hypervisor
+        // entitlement, so acceleration stays TCG + the built-in JIT attach.)
+        if profile.enableTPM {
+            throw NSError(
+                domain: "QemuRuntimeEngine", code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "TPMエミュレーションは同梱QEMUに swtpm バックエンドが無いため未対応です。TPM設定をオフにしてください（Windows 11のインストールではTPMチェックの回避が必要な場合があります）。"]
+            )
+        }
         func drivePath(_ url: URL) -> String { url.path.replacingOccurrences(of: ",", with: ",,") }
         func mediaURL(_ name: String) throws -> URL {
             guard !name.isEmpty, !name.hasPrefix("."), name == (name as NSString).lastPathComponent else {
@@ -113,6 +124,8 @@ final class QemuRuntimeEngine: ObservableObject {
             "-smp", "\(max(profile.cpuCores, 1))",
             "-m", "\(max(profile.memoryMiB, 512))",
             "-device", "ramfb",
+            "-boot", "menu=on",
+            "-device", "virtio-rng-pci",
             "-device", "qemu-xhci,id=xhci",
             "-device", profile.enableMouseTablet ? "usb-tablet,bus=xhci.0" : "usb-mouse,bus=xhci.0",
             "-device", "usb-kbd,bus=xhci.0",
@@ -124,6 +137,13 @@ final class QemuRuntimeEngine: ObservableObject {
 
         if profile.enableJapaneseKeyboard {
             args += ["-k", "ja"]
+        }
+
+        if profile.enableAudio {
+            args += [
+                "-device", "intel-hda",
+                "-device", "hda-duplex",
+            ]
         }
 
         if let diskFileName = profile.diskFileName {
@@ -183,7 +203,7 @@ final class QemuRuntimeEngine: ObservableObject {
         do {
             args = try buildArguments(for: profile, vmDirectory: vmDirectory, display: socket)
         } catch {
-            lastError = "仮想ディスクの準備に失敗しました: \(error.localizedDescription)"
+            lastError = "仮想マシンの準備に失敗しました: \(error.localizedDescription)"
             statusMessage = lastError ?? ""
             return false
         }
