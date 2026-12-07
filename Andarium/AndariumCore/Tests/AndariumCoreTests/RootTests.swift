@@ -220,6 +220,10 @@ struct RootStateTests {
 
     @Test func aStartBootsRootedOnlyWhenEverythingAllowsIt() {
         var guest = Guest.fresh(on: host)
+        // A new guest's default environment is root.
+        #expect(guest.root.on)
+        #expect(guest.bootsRooted(mode: .normal, releaseCarriesRoot: true))
+        guest.root.setOn(false)
         #expect(!guest.bootsRooted(mode: .normal, releaseCarriesRoot: true))
         guest.root.setOn(true)
         #expect(guest.bootsRooted(mode: .normal, releaseCarriesRoot: true))

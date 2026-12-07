@@ -147,6 +147,14 @@ cp "$utm_dir/Payload/UTM.app/qemu/keymaps/ja" \
    "$output/Payload/Andarium.app/qemu/keymaps/"
 rm -rf -- "$utm_dir"
 
+# Fail loudly if the bundled QEMU binary does not export the three entry
+# points QemuRuntimeEngine resolves with dlsym.
+qemu_symbols=$(nm -gU "$output/Payload/Andarium.app/Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu" | grep -cE ' _(qemu_init|qemu_main_loop|qemu_cleanup)$' || true)
+[[ $qemu_symbols == 3 ]] || {
+    echo "Bundled QEMU is missing entry points (found $qemu_symbols of 3)." >&2
+    exit 1
+}
+
 plist="$output/Payload/Andarium.app/Info.plist"
 [[ $(plutil -extract CFBundleIdentifier raw -o - "$plist") == com.imxieyi.andarium ]]
 [[ $(plutil -extract CFBundleVersion raw -o - "$plist") == "$build_number" ]]
@@ -162,12 +170,24 @@ for required in \
     "Payload/Andarium.app/Frameworks/qemu-aarch64-softmmu.framework/qemu-aarch64-softmmu" \
     "Payload/Andarium.app/qemu/edk2-aarch64-code.fd" \
     "Payload/Andarium.app/qemu/edk2-arm-vars.fd" \
+    "Payload/Andarium.app/qemu/efi-virtio.rom" \
+    "Payload/Andarium.app/qemu/edk2-licenses.txt" \
     "Payload/Andarium.app/qemu/keymaps/ja"; do
     grep -Fq "$required" <<< "$ipa_listing" || {
         echo "Release IPA is missing required QEMU file: $required" >&2
         exit 1
     }
 done
+cat > "$output/publish/QEMU-SOURCES.txt" <<'EOF'
+The unsigned IPA bundles QEMU 10.0.12-utm (GPL-2.0-only) and EDK2 firmware
+(BSD-2-Clause-Patent), extracted with hash verification from the official
+UTM v5.0.9-2 release. Corresponding source:
+  - QEMU fork: https://github.com/utmapp/qemu (branch/tag for 10.0.12-utm)
+  - UTM patches and dependency build scripts: https://github.com/utmapp/UTM (v5.0.9-2)
+  - EDK2 license texts are bundled in the IPA at qemu/edk2-licenses.txt.
+No Windows installation media is included; Windows ISOs are imported
+manually by the user.
+EOF
 git -C "$tree" archive --format=tar.gz --prefix="$name/" \
     --output="$output/publish/$name-source.tar.gz" HEAD
 git -C "$tree" rev-parse HEAD > "publish/$name-source-commit.txt"

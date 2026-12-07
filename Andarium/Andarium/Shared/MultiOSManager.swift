@@ -65,6 +65,12 @@ struct MultiOSProfile: Identifiable, Codable, Equatable {
     var enableJit: Bool = true
     var enableMouseTablet: Bool = true
     var enableJapaneseKeyboard: Bool = true
+    var enableAudio: Bool = true
+    /// TPM 2.0 emulation. The bundled QEMU build has no swtpm backend, so
+    /// enabling this currently makes the launch fail with an explicit
+    /// message instead of silently booting without a TPM (Windows 11's
+    /// installer checks for one; see WindowsHomeView's note).
+    var enableTPM: Bool = false
 
     /// Builds the `qemu-system-aarch64` arguments for this VM profile.
     func qemuArguments(vmDirectory: URL) -> [String] {
@@ -93,9 +99,14 @@ struct MultiOSProfile: Identifiable, Codable, Equatable {
         }
 
         // Audio & Network
+        if enableAudio {
+            args += [
+                "-device", "intel-hda",
+                "-device", "hda-duplex",
+            ]
+        }
         args += [
-            "-device", "intel-hda",
-            "-device", "hda-duplex",
+            "-device", "virtio-rng-pci",
             "-nic", "user,model=virtio-net-pci"
         ]
 
@@ -151,7 +162,7 @@ final class MultiOSManager: ObservableObject {
             kind: .windows11,
             architecture: "aarch64",
             language: "ja-JP",
-            memoryMiB: 4096,
+            memoryMiB: 8192,
             cpuCores: 4,
             isoFileName: nil,
             diskFileName: "win11_arm64.raw",

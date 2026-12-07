@@ -34,11 +34,12 @@ struct WindowsHomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                // Engine availability: release builds do not ship the QEMU
-                // framework, so settings and ISO import are all they offer.
+                // Engine availability: the upstream-release build bundles
+                // the QEMU framework + EDK2; other builds may not, and then
+                // settings and ISO import are all they offer.
                 if !manager.qemuEngineAvailable {
                     Label(
-                        "このビルドには QEMU エンジン (qemu-aarch64-softmmu.framework) が含まれていないため、Windows は起動できません。VM設定と ISO のインポートのみ利用できます。",
+                        "このビルドには QEMU エンジン (qemu-aarch64-softmmu.framework) が含まれていないため、Windows は起動できません。公式リリースビルドには同梱されています。VM設定と ISO のインポートのみ利用できます。",
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.subheadline)
@@ -183,9 +184,45 @@ struct WindowsHomeView: View {
                             .font(.headline)
                     }
 
+                    Divider()
+
+                    Toggle(isOn: Binding(
+                        get: { winProfile.enableAudio },
+                        set: { val in
+                            var p = winProfile
+                            p.enableAudio = val
+                            manager.updateProfile(p)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("オーディオ (Intel HDA)")
+                            Text("ゲストの音声デバイスを構成します。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Divider()
+
+                    Toggle(isOn: Binding(
+                        get: { winProfile.enableTPM },
+                        set: { val in
+                            var p = winProfile
+                            p.enableTPM = val
+                            manager.updateProfile(p)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("TPM 2.0 エミュレーション")
+                            Text("同梱QEMUには swtpm バックエンドが無いため現在は未対応です。オンにすると起動時にその旨を表示して停止します。Windows 11のインストールではTPMチェックの回避が必要な場合があります。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     HStack {
                         if pairingManager.activePairing?.isValid == true {
-                            Label("ペアリングファイルあり（Windows の JIT は未対応）", systemImage: "info.circle")
+                            Label("ペアリングファイルあり（「JIT 設定・テスト」から内蔵JITを有効化してください）", systemImage: "info.circle")
                                 .font(.caption)
                                 .foregroundStyle(.green)
                         } else {
