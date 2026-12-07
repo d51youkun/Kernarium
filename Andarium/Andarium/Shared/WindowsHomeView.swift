@@ -11,6 +11,7 @@ struct WindowsHomeView: View {
 
     @State private var showingISOPicker = false
     @State private var showingISOGuide = false
+    @State private var showingDiagLog = false
     @State private var showingJitSettings = false
     @State private var showingSession = false
     @State private var lastCommandPreview = ""
@@ -278,6 +279,28 @@ struct WindowsHomeView: View {
                 .background(Color(uiColor: .secondarySystemGroupedBackground))
                 .cornerRadius(16)
 
+                // Diagnostics Card: QEMU's own error output from the last
+                // launch, so a boot failure can be reported precisely.
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("診断")
+                        .font(.headline)
+
+                    Text("起動に失敗したときは、診断ログに QEMU のエラー出力が残ります。報告するときはこのログの文面を送ってください。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Button {
+                        showingDiagLog = true
+                    } label: {
+                        Label("診断ログを見る", systemImage: "doc.text.magnifyingglass")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding()
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .cornerRadius(16)
+
                 // Launch Button
                 Button {
                     Task {
@@ -317,6 +340,9 @@ struct WindowsHomeView: View {
         .sheet(isPresented: $showingISOGuide) {
             WindowsISOGuideSheet()
         }
+        .sheet(isPresented: $showingDiagLog) {
+            QemuDiagnosticLogView(vmDirectory: manager.vmRootURL)
+        }
         .alert("Windowsを起動できませんでした", isPresented: Binding(
             get: { launchError != nil }, set: { if !$0 { launchError = nil } }
         )) {
@@ -346,9 +372,24 @@ struct WindowsISOGuideSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Label("このビルドでは Windows や ISO を起動できません。Android は従来どおり動作します。", systemImage: "info.circle")
+                Section("TPM チェックでインストールが止まる場合") {
+                    Text("このアプリの仮想マシンには TPM 2.0 が無いため、Windows 11 セットアップの要件チェックで「この PC では Windows 11 を実行できません」と表示されることがあります。セットアップ画面で下の手順を行うとチェックを回避できます。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Text("1. セットアップ画面でセッション画面下部の「Shift+F10」ボタンを押し、コマンドプロンプトを開く")
+                        .font(.footnote)
+                    Text("2. 次の3行を入力する (テキスト入力欄から送れます)")
+                        .font(.footnote)
+                    Text("reg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f\nreg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f\nreg add HKLM\\SYSTEM\\Setup\\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f")
+                        .font(.footnote.monospaced())
+                        .textSelection(.enabled)
+                    Text("3. コマンドプロンプトを閉じ、「戻る」→ もう一度インストールを開始する")
+                        .font(.footnote)
+                    Text("インストール後のネットワーク接続画面で進めない場合は、同じく Shift+F10 で「OOBE\\BYPASSNRO」と入力すると再起動後にオフラインで続行できます。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
+
                 Section("方法 1: Microsoft 公式から直接ダウンロード (推奨)") {
                     Text("Microsoft は Windows 11 ARM64 版の公式 ISO イメージを無償公開しています。言語で「日本語 (Japanese)」を選択してダウンロードできます。")
                         .font(.footnote)
@@ -501,6 +542,14 @@ struct MultiOSSessionView: View {
                             vnc.sendKey(keysym: 0xff1b, down: true)
                             vnc.sendKey(keysym: 0xff1b, down: false)
                         }
+                        Button("Shift+F10") {
+                            // Opens the command prompt in Windows Setup
+                            // (needed for the LabConfig TPM bypass).
+                            vnc.sendKey(keysym: 0xffe1, down: true)
+                            vnc.sendKey(keysym: 0xffc7, down: true)
+                            vnc.sendKey(keysym: 0xffc7, down: false)
+                            vnc.sendKey(keysym: 0xffe1, down: false)
+                        }
                         Button("Win") {
                             vnc.sendKey(keysym: 0xffeb, down: true)
                             vnc.sendKey(keysym: 0xffeb, down: false)
@@ -543,6 +592,61 @@ struct MultiOSSessionView: View {
         }
         .onDisappear {
             vnc.disconnect()
+        }
+    }
+}
+
+/// Shows the QEMU diagnostic logs (stderr capture + guest-error log) from
+/// the most recent launch so a boot failure can be reported verbatim.
+struct QemuDiagnosticLogView: View {
+    @Environment(\.dismiss) private var dismiss
+    let vmDirectory: URL
+
+    @State private var logText: String = ""
+
+    private func reload() {
+        let stderrTail = QemuRuntimeEngine.diagnosticLogTail(in: vmDirectory)
+        let debugURL = vmDirectory.appendingPathComponent("qemu-debug.log")
+        let debugText = (try? String(contentsOf: debugURL, encoding: .utf8)) ?? ""
+        let debugTail = debugText.split(separator: "\n", omittingEmptySubsequences: false)
+            .suffix(60)
+            .joined(separator: "\n")
+        var combined = ""
+        if !stderrTail.isEmpty {
+            combined += "== QEMU出力 ==\n" + stderrTail
+        }
+        if !debugTail.isEmpty {
+            combined += (combined.isEmpty ? "" : "\n\n") + "== ゲストエラー ==\n" + debugTail
+        }
+        logText = combined.isEmpty
+            ? "診断ログはまだありません。Windows の起動を試みると、ここに QEMU のエラー出力が記録されます。"
+            : combined
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(logText)
+                    .font(.footnote.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("診断ログ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        reload()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+            }
+            .onAppear { reload() }
         }
     }
 }
