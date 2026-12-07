@@ -18,6 +18,7 @@ final class QemuRuntimeEngine: ObservableObject {
     private var qemuHandle: UnsafeMutableRawPointer?
     private var workerThread: pthread_t?
     private var hasLaunched = false
+    private var savedStderrFD: Int32 = -1
 
     private init() {}
 
@@ -63,13 +64,23 @@ final class QemuRuntimeEngine: ObservableObject {
 
     /// Ensures a per-VM writable UEFI NVRAM file exists.
     func ensureUefiVars(for profileID: UUID, in vmDirectory: URL) -> URL? {
-        let varsURL = vmDirectory.appendingPathComponent("\(profileID.uuidString)-edk2-vars.fd")
-        if FileManager.default.fileExists(atPath: varsURL.path) {
-            return varsURL
-        }
         guard let resDir = Self.qemuResourceURL() else { return nil }
         let template = resDir.appendingPathComponent("edk2-arm-vars.fd")
-        guard FileManager.default.fileExists(atPath: template.path) else { return nil }
+        guard let templateSize = (try? FileManager.default.attributesOfItem(atPath: template.path))?[.size] as? NSNumber
+        else { return nil }
+        let varsURL = vmDirectory.appendingPathComponent("\(profileID.uuidString)-edk2-vars.fd")
+        if FileManager.default.fileExists(atPath: varsURL.path) {
+            let varsSize = (try? FileManager.default.attributesOfItem(atPath: varsURL.path))?[.size] as? NSNumber
+            if varsSize == templateSize {
+                return varsURL
+            }
+            // A vars file whose size differs from the template (truncated
+            // copy, or left over from a different firmware build) makes the
+            // pflash device reject every boot. It only holds NVRAM/boot
+            // entries, so replace it with a fresh copy instead of failing
+            // forever.
+            try? FileManager.default.removeItem(at: varsURL)
+        }
         do {
             try FileManager.default.createDirectory(at: vmDirectory, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: template, to: varsURL)
@@ -77,6 +88,21 @@ final class QemuRuntimeEngine: ObservableObject {
         } catch {
             return nil
         }
+    }
+
+    /// File that receives QEMU's stderr for the most recent launch, so a
+    /// boot failure can be diagnosed from the Windows screen afterwards.
+    nonisolated static func diagnosticLogURL(in vmDirectory: URL) -> URL {
+        vmDirectory.appendingPathComponent("qemu-stderr.log")
+    }
+
+    /// Last lines of the diagnostic log, or "" when there is none yet.
+    nonisolated static func diagnosticLogTail(in vmDirectory: URL, maxLines: Int = 60) -> String {
+        let logURL = diagnosticLogURL(in: vmDirectory)
+        guard let text = try? String(contentsOf: logURL, encoding: .utf8) else { return "" }
+        return text.split(separator: "\n", omittingEmptySubsequences: false)
+            .suffix(maxLines)
+            .joined(separator: "\n")
     }
 
     /// Builds the full QEMU argument list for booting Windows 11 ARM64 or a generic ARM64 ISO.
@@ -118,7 +144,10 @@ final class QemuRuntimeEngine: ObservableObject {
 
         let accel = profile.enableJit ? "tcg,thread=multi" : "tcg,thread=single"
         args += [
-            "-M", "virt,highmem=on",
+            // Windows 11 ARM64 requires a GICv3 interrupt controller; do
+            // not rely on the virt machine's default, which varies with
+            // the QEMU build and accelerator.
+            "-M", "virt,highmem=on,gic-version=3",
             "-accel", accel,
             "-cpu", "max",
             "-smp", "\(max(profile.cpuCores, 1))",
@@ -146,6 +175,13 @@ final class QemuRuntimeEngine: ObservableObject {
             ]
         }
 
+        // Resolve the installer first: its presence decides the boot
+        // order. With an ISO attached the CD must be tried before the
+        // (still empty) disk, otherwise EDK2 can fall through to network
+        // boot and report no bootable device on a first install.
+        let installer = try profile.isoFileName.map { try mediaURL($0) }
+        let hasInstaller = installer.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+
         if let diskFileName = profile.diskFileName {
             let diskURL = try mediaURL(diskFileName)
             let ext = diskURL.pathExtension.lowercased()
@@ -156,20 +192,23 @@ final class QemuRuntimeEngine: ObservableObject {
             if FileManager.default.fileExists(atPath: diskURL.path) {
                 args += [
                     "-drive", "if=none,id=hd0,file=\(drivePath(diskURL)),format=\(format)",
-                    "-device", "nvme,drive=hd0,serial=andarium-nvme",
+                    "-device", "nvme,drive=hd0,serial=andarium-nvme,bootindex=\(hasInstaller ? 1 : 0)",
                 ]
             }
         }
 
-        let installer = try profile.isoFileName.map { try mediaURL($0) }
-        if let isoURL = installer {
-            if FileManager.default.fileExists(atPath: isoURL.path) {
-                args += [
-                    "-drive", "if=none,id=cd0,media=cdrom,readonly=on,format=raw,file=\(drivePath(isoURL))",
-                    "-device", "usb-storage,drive=cd0,bus=xhci.0",
-                ]
-            }
+        if let isoURL = installer, hasInstaller {
+            args += [
+                "-drive", "if=none,id=cd0,media=cdrom,readonly=on,format=raw,file=\(drivePath(isoURL))",
+                "-device", "usb-storage,drive=cd0,bus=xhci.0,bootindex=0",
+            ]
         }
+
+        // Route QEMU's own guest-error logging to a file next to the VM
+        // so a failed boot leaves something the user can read and share.
+        // (QEMU's stderr is captured separately in start().)
+        let debugLog = vmDirectory.appendingPathComponent("qemu-debug.log")
+        args += ["-D", drivePath(debugLog), "-d", "guest_errors"]
 
         return args
     }
@@ -230,6 +269,18 @@ final class QemuRuntimeEngine: ObservableObject {
             return false
         }
 
+        // QEMU runs in-process, so its fatal errors (bad device, pflash
+        // size mismatch, missing keymap, ...) would otherwise vanish with
+        // the process stderr. Redirect stderr to the diagnostic log for
+        // the duration of the launch; it is restored when QEMU exits.
+        let logURL = Self.diagnosticLogURL(in: vmDirectory)
+        let logFD = open(logURL.path, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
+        if logFD >= 0 {
+            savedStderrFD = dup(STDERR_FILENO)
+            dup2(logFD, STDERR_FILENO)
+            close(logFD)
+        }
+
         isRunning = true
         lastError = nil
         displaySocket = socket
@@ -243,12 +294,22 @@ final class QemuRuntimeEngine: ObservableObject {
         ) { [weak self] result in
             try? FileManager.default.removeItem(at: socket)
             Task { @MainActor in
-                self?.isRunning = false
-                self?.displaySocket = nil
+                guard let self else { return }
+                if self.savedStderrFD >= 0 {
+                    dup2(self.savedStderrFD, STDERR_FILENO)
+                    close(self.savedStderrFD)
+                    self.savedStderrFD = -1
+                }
+                self.isRunning = false
+                self.displaySocket = nil
                 if result == 0 {
-                    self?.statusMessage = "仮想マシンが終了しました。"
+                    self.statusMessage = "仮想マシンが終了しました。"
                 } else {
-                    self?.lastError = "QEMUの初期化に失敗しました（\(result)）。"
+                    let tail = Self.diagnosticLogTail(in: vmDirectory, maxLines: 5)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    self.lastError = tail.isEmpty
+                        ? "QEMUの初期化に失敗しました（コード \(result)）。Windows画面の「診断ログ」で詳細を確認できます。"
+                        : "QEMUの初期化に失敗しました（コード \(result)）: \(tail)"
                 }
             }
         }
@@ -265,6 +326,11 @@ final class QemuRuntimeEngine: ObservableObject {
 
         if rc != 0 {
             Unmanaged<QemuLaunchBox>.fromOpaque(rawBox).release()
+            if savedStderrFD >= 0 {
+                dup2(savedStderrFD, STDERR_FILENO)
+                close(savedStderrFD)
+                savedStderrFD = -1
+            }
             isRunning = false
             displaySocket = nil
             lastError = "QEMU スレッドの作成に失敗しました (errno \(rc))。"
