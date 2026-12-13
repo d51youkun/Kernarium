@@ -671,22 +671,15 @@ final class LiveRuntime: RuntimeDriver {
 
     private func prepareAndLaunch(_ run: PendingRun, generation: Int) async {
         preparing = true
-        do {
-            try await prepareFiles(for: run.guest) { fraction in
-                Task { @MainActor in self.preparingDisk(fraction) }
-            }
-        } catch {
-            if launchWasStopped(generation) { return }
-            preparing = false
-            end(startFailure: "the disk could not be prepared: \(error.localizedDescription)")
-            return
-        }
-        if launchWasStopped(generation) { return }
+        let preparationBegan = Date()
         // The guest's adb key, made here when there is none: generating it
         // takes a moment and the main thread does not wait for it. Without
         // one the guest still boots; its adb features then say why they fail.
+        // It is independent of the disk work, so the two run side by side
+        // instead of one after the other (the JIT request already overlaps
+        // both: `AppModel.start` asks the debugger as the start is accepted).
         let store = keyStore
-        adbIdentity = await Task.detached(priority: .userInitiated) { () -> AdbKeyStore.Identity? in
+        async let adbKey = Task.detached(priority: .userInitiated) { () -> AdbKeyStore.Identity? in
             do {
                 return try store.loadOrCreate()
             } catch {
@@ -694,10 +687,23 @@ final class LiveRuntime: RuntimeDriver {
                 return nil
             }
         }.value
+        do {
+            try await prepareFiles(for: run.guest) { fraction in
+                Task { @MainActor in self.preparingDisk(fraction) }
+            }
+        } catch {
+            _ = await adbKey
+            if launchWasStopped(generation) { return }
+            preparing = false
+            end(startFailure: "the disk could not be prepared: \(error.localizedDescription)")
+            return
+        }
+        adbIdentity = await adbKey
         if launchWasStopped(generation) { return }
         preparing = false
         model?.preparingDisk = false
         let jit = await prepareJit(for: run)
+        model?.bootPreparationSeconds = Int(Date().timeIntervalSince(preparationBegan))
         if launchWasStopped(generation) { return }
         // The runtime states the release for the translated libraries, or an
         // automation launch leaves it out.
