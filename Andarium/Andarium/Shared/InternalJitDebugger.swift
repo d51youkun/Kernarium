@@ -99,6 +99,19 @@ final class InternalJitDebugger: ObservableObject {
     /// Pairing alone never does this; this call is the missing attach step.
     func enableBuiltInJit() async {
         jitEnableStatus = .running
+        // A debugger is already attached (AppNext's JIT session, StikDebug):
+        // JIT is on for this process and a relaunch would only fight it.
+        if Self.isProcessTraced() {
+            isReady = true
+            jitEnableStatus = .passed("既にデバッガが接続されています（AppNext の JIT / StikDebug 等）。この起動中は JIT が有効です。内蔵JITの再起動は不要です。")
+            return
+        }
+        // Inside AppNext there is no standalone app to relaunch by bundle
+        // identifier; the host's per-app toggle is the way in.
+        if AppNextHosting.isHosted {
+            jitEnableStatus = .failed("AppNext 内では内蔵JITの再起動は使えません。AppNext で Andarium の「JITで起動」をオンにして開き直してください（このビルドでは既定でオンです）。")
+            return
+        }
         guard let pairing = JitPairingManager.shared.activePairing, pairing.isValid else {
             jitEnableStatus = .failed("有効なペアリングファイルが登録されていません。先にペアリングファイルを取り込んでください。")
             return
