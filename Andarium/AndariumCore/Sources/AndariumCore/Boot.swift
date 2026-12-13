@@ -274,3 +274,56 @@ public enum BootSteps {
         }
     }
 }
+
+/// One boot's timing, split at the milestones the console reported, so a
+/// slow start can be told apart by where its seconds went: preparation
+/// before the runtime ran, the kernel, Android's init, and the framework
+/// up to `sys.boot_completed`. Twoyi-class runtimes report a single fast
+/// number because they skip the kernel and init entirely; here the split is
+/// what says which part of a real boot is worth shortening.
+public struct BootTiming: Equatable, Sendable {
+    /// Seconds from the start being asked for until the runtime launched
+    /// (disk preparation, the adb key, the JIT answer).
+    public var preparationSeconds: Int
+    /// Seconds from launch until the kernel banner.
+    public var kernelSeconds: Int?
+    /// Seconds from the kernel banner until Android's init.
+    public var initSeconds: Int?
+    /// Seconds from init until the graphics service.
+    public var screenSeconds: Int?
+    /// Seconds from the graphics service until boot completed.
+    public var frameworkSeconds: Int?
+    /// Seconds from launch until boot completed, when it completed.
+    public var guestSeconds: Int?
+
+    public init(preparationSeconds: Int, tracker: BootTracker) {
+        self.preparationSeconds = max(0, preparationSeconds)
+        let reached = tracker.reached
+        func span(_ from: BootMilestone, _ to: BootMilestone) -> Int? {
+            guard let start = reached[from], let end = reached[to] else { return nil }
+            return max(0, end - start)
+        }
+        kernelSeconds = span(.starting, .kernelRunning)
+        initSeconds = span(.kernelRunning, .androidStarting)
+        screenSeconds = span(.androidStarting, .screenStarting)
+        frameworkSeconds = span(.screenStarting, .ready)
+        guestSeconds = reached[.ready]
+    }
+
+    /// The whole start as the person waited it, when it completed.
+    public var totalSeconds: Int? {
+        guestSeconds.map { preparationSeconds + $0 }
+    }
+
+    /// One line for the boot screen, Home and the log, in the order the
+    /// seconds were spent. A part the console never reported is left out.
+    public var summary: String {
+        var parts = ["prepare \(preparationSeconds)s"]
+        if let kernelSeconds { parts.append("kernel \(kernelSeconds)s") }
+        if let initSeconds { parts.append("init \(initSeconds)s") }
+        if let screenSeconds { parts.append("screen \(screenSeconds)s") }
+        if let frameworkSeconds { parts.append("framework \(frameworkSeconds)s") }
+        if let totalSeconds { parts.append("total \(totalSeconds)s") }
+        return parts.joined(separator: " · ")
+    }
+}
