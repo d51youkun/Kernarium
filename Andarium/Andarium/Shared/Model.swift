@@ -1164,6 +1164,12 @@ final class AppModel {
     @ObservationIgnored private var pendingOpenedPackage: (url: URL, staged: PickedFolder?)?
     /// How far the current boot has got, from the guest's console.
     var bootTracker = BootTracker()
+    /// Seconds the start under way spent preparing before the runtime
+    /// launched (disk, adb key, JIT answer), set by the runtime's driver.
+    var bootPreparationSeconds = 0
+    /// The last completed boot's timing split (`BootTiming.summary`), kept
+    /// across launches so a slow start can be reported with its numbers.
+    var lastBootTiming: String? = UserDefaults.standard.string(forKey: "lastBootTiming")
     /// When the start under way began and whether the boot screen says it is
     /// slow (`SlowStart`).
     var slowStart = SlowStart()
@@ -2694,6 +2700,7 @@ final class AppModel {
             snapshots.cancelReads()
             frozenBootStage = nil
             bootTracker = BootTracker()
+            bootPreparationSeconds = 0
             bootStartedUnfinished = driver?.firstBootPending() ?? false
             beginLocationRun()
             // Whether this start asks for the Magisk ramdisk. Nothing of it is
@@ -2763,6 +2770,14 @@ final class AppModel {
     }
 
     func finishBoot(_ started: BootKind) {
+        // The boot's timing split, kept for Home and for a report: where
+        // the seconds of a start went, preparation included.
+        let timing = BootTiming(preparationSeconds: bootPreparationSeconds, tracker: bootTracker)
+        if timing.totalSeconds != nil {
+            lastBootTiming = timing.summary
+            UserDefaults.standard.set(timing.summary, forKey: "lastBootTiming")
+            print("Andarium: boot timing \(timing.summary)")
+        }
         // A guest that booted its recovery image on its own (a reboot into
         // recovery from the shell, Android's rescue after a loop of failed
         // boots) is the session the launch's recovery mode makes; its way

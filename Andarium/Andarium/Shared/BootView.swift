@@ -161,7 +161,7 @@ struct BootView: View {
         while !Task.isCancelled && !model.bootTracker.isReady {
             let live = min(model.liveBootStage(), stepCount - 1)
             if live != stage { withAnimation(.snappy) { stage = live } }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(50))
         }
         if Task.isCancelled { return }
         // Android is up. With root, the Magisk app is checked and put in before
@@ -171,7 +171,9 @@ struct BootView: View {
         }
         if Task.isCancelled { return }
         withAnimation(.snappy) { stage = model.rootAppInstalling ? BootSteps.countWithRootApp : stepCount }
-        try? await Task.sleep(for: .seconds(0.4))
+        // Android is already up: only a beat for the last step to land,
+        // not a wait the person sits through.
+        try? await Task.sleep(for: .seconds(0.1))
         if Task.isCancelled { return }
         model.finishBoot(kind)
     }
@@ -233,6 +235,23 @@ struct BootView: View {
             }
             .padding(.vertical, 4)
             .modifier(BootPanel(dimmed: dimmed, radius: 26))
+
+            // Where this start's seconds have gone so far, split at the
+            // console's milestones, and what the last completed boot took:
+            // the numbers a slow start is reported with.
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: BootTiming(
+                    preparationSeconds: model.bootPreparationSeconds, tracker: model.bootTracker).summary)
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if let last = model.lastBootTiming {
+                    Text(verbatim: "last boot: \(last)")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 4)
+            .accessibilityIdentifier("boot-timing")
 
             if let note = Self.note(kind, from: model.bootFrom, system: system) {
                 Label {

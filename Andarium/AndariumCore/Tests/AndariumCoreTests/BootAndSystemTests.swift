@@ -439,3 +439,29 @@ struct SystemInfoTests {
         }
     }
 }
+
+struct BootTimingTests {
+    @Test func splitsABootAtItsMilestones() {
+        var tracker = BootTracker()
+        tracker.reach(.kernelRunning, atSeconds: 1)
+        tracker.reach(.androidStarting, atSeconds: 3)
+        tracker.reach(.screenStarting, atSeconds: 6)
+        tracker.reach(.ready, atSeconds: 11)
+        let timing = BootTiming(preparationSeconds: 2, tracker: tracker)
+        #expect(timing.kernelSeconds == 1)
+        #expect(timing.initSeconds == 2)
+        #expect(timing.screenSeconds == 3)
+        #expect(timing.frameworkSeconds == 5)
+        #expect(timing.guestSeconds == 11)
+        #expect(timing.totalSeconds == 13)
+        #expect(timing.summary == "prepare 2s · kernel 1s · init 2s · screen 3s · framework 5s · total 13s")
+    }
+
+    @Test func leavesOutWhatTheConsoleNeverReported() {
+        var tracker = BootTracker()
+        tracker.reach(.kernelRunning, atSeconds: 1)
+        let timing = BootTiming(preparationSeconds: 0, tracker: tracker)
+        #expect(timing.totalSeconds == nil)
+        #expect(timing.summary == "prepare 0s · kernel 1s")
+    }
+}
