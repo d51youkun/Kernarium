@@ -745,7 +745,7 @@ struct HomePerformanceSection: View {
                     }
                     if model.jitAvailable {
                         JitStatusGroup(
-                            look: model.jitStatus.state.look,
+                            look: model.jitStatusLook,
                             turnOn: model.jitTurnOnOffered ? { model.turnOnJit() } : nil)
                             // A debugger attached while Home was away, or from the
                             // computer, is served when Home shows.

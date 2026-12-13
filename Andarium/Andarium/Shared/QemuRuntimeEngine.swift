@@ -220,8 +220,15 @@ final class QemuRuntimeEngine: ObservableObject {
             return false
         }
         #if os(iOS)
-        guard InternalJitDebugger.isProcessTraced() else {
-            lastError = "JIT が有効になっていません。JIT 設定の「内蔵JITを有効化」でデバッガをアタッチしてから再試行してください（ペアリングだけでは有効になりません）。"
+        // The JIT構成 toggle off is the slow path and needs no debugger.
+        // On, QEMU's code cache is prepared through the attached script,
+        // so the session must still be attached at this start: in AppNext
+        // that means starting Windows before Android or the JIT test has
+        // consumed and detached the session (`AppNextHosting`).
+        if profile.enableJit, !InternalJitDebugger.isProcessTraced() {
+            lastError = AppNextHosting.isHosted
+                ? "JIT セッションが接続されていません。AppNext で Andarium の「JITで起動」をオンにして開き直し、Android の開始や JIT テストより先に Windows を開始してください。"
+                : "JIT が有効になっていません。JIT 設定の「内蔵JITを有効化」でデバッガをアタッチしてから再試行してください（ペアリングだけでは有効になりません）。"
             return false
         }
         #endif

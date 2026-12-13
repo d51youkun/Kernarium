@@ -222,7 +222,11 @@ struct WindowsHomeView: View {
                     }
 
                     HStack {
-                        if pairingManager.activePairing?.isValid == true {
+                        if AppNextHosting.isHosted {
+                            Label("AppNext の JIT で起動中（ペアリング不要）。Windows は Android の開始や JIT テストより先に開始してください", systemImage: "bolt.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        } else if pairingManager.activePairing?.isValid == true {
                             Label("ペアリングファイルあり（「JIT 設定・テスト」から内蔵JITを有効化してください）", systemImage: "info.circle")
                                 .font(.caption)
                                 .foregroundStyle(.green)

@@ -156,6 +156,9 @@ qemu_symbols=$(nm -gU "$output/Payload/Andarium.app/Frameworks/qemu-aarch64-soft
 
 plist="$output/Payload/Andarium.app/Info.plist"
 [[ $(plutil -extract CFBundleIdentifier raw -o - "$plist") == com.imxieyi.andarium ]]
+# The bundle declares itself JIT-needed to LiveContainer-family hosts
+# (AppNext), so a guest launch attaches the JIT session by default.
+[[ $(plutil -extract isJITNeeded raw -o - "$output/Payload/Andarium.app/LCAppInfo.plist") == true ]]
 [[ $(plutil -extract CFBundleVersion raw -o - "$plist") == "$build_number" ]]
 
 name="Andarium-${tag#andarium-}-$build_number"
@@ -171,7 +174,8 @@ for required in \
     "Payload/Andarium.app/qemu/edk2-arm-vars.fd" \
     "Payload/Andarium.app/qemu/efi-virtio.rom" \
     "Payload/Andarium.app/qemu/edk2-licenses.txt" \
-    "Payload/Andarium.app/qemu/keymaps/ja"; do
+    "Payload/Andarium.app/qemu/keymaps/ja" \
+    "Payload/Andarium.app/LCAppInfo.plist"; do
     grep -Fq "$required" <<< "$ipa_listing" || {
         echo "Release IPA is missing required QEMU file: $required" >&2
         exit 1

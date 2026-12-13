@@ -28,6 +28,15 @@ struct JitSettingsSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if AppNextHosting.isHosted {
+                    Section {
+                        Label("AppNext の JIT で起動しています。ペアリングは不要です。Android / Windows の開始時に JIT が有効化されます。Windows を使う場合は、Android の開始や JIT テストより先に Windows を開始してください（同じ JIT セッションを使うため）。", systemImage: "bolt.fill")
+                            .font(.footnote)
+                    } header: {
+                        Text("AppNext")
+                    }
+                }
+
                 // Section 1: Built-in Debugger Status & JIT Self-Test
                 Section {
                     HStack(spacing: 12) {
@@ -66,7 +75,7 @@ struct JitSettingsSheet: View {
                                 }
                             }
                         }
-                        .disabled(internalDebugger.jitEnableStatus == .running || pairingManager.activePairing?.isValid != true)
+                        .disabled(internalDebugger.jitEnableStatus == .running || AppNextHosting.isHosted || pairingManager.activePairing?.isValid != true)
 
                         switch internalDebugger.jitEnableStatus {
                         case .notTested:

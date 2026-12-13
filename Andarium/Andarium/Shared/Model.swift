@@ -786,9 +786,18 @@ final class AppModel {
     /// Tells the tasks of a call that ended from the ones of the call that
     /// replaced it: a task that is still unwinding does nothing.
     @ObservationIgnored private var stikDebugGeneration = 0
-    /// Home offers "Turn on JIT" (`JitStatus.offersTurnOn`).
+    /// Home offers "Turn on JIT" (`JitStatus.offersTurnOn`). Never while
+    /// hosted in AppNext: the host attaches its own JIT session, and the
+    /// external StikDebug call would chase a bundle identifier that is not
+    /// installed standalone (`AppNextHosting`).
     var jitTurnOnOffered: Bool {
-        jit.offersTurnOn(stikDebugOpenable: stikDebugOpenable, homeShowing: phase == .home)
+        !AppNextHosting.isHosted
+            && jit.offersTurnOn(stikDebugOpenable: stikDebugOpenable, homeShowing: phase == .home)
+    }
+    /// Home's JIT status look: the hosted words while in AppNext, the
+    /// ordinary ones otherwise.
+    var jitStatusLook: JitStatusLook {
+        AppNextHosting.isHosted ? AppNextHosting.look(for: jitStatus) : jitStatus.state.look
     }
     /// The guest as the JIT sees it.
     private var jitGuestShape: JitShape? {
@@ -838,7 +847,7 @@ final class AppModel {
     /// StikDebug was opened. A call that cannot be made, or gets nothing in
     /// time, leaves the status off with its words.
     func turnOnJit() {
-        guard let link = stikDebug else { return }
+        guard !AppNextHosting.isHosted, let link = stikDebug else { return }
         guard jit.askStikDebug(at: jitWaitClock(), stikDebugOpenable: stikDebugOpenable, homeShowing: phase == .home)
         else { return }
         let before = jit.call
@@ -952,6 +961,15 @@ final class AppModel {
     /// it.
     func prepareJitIfAttached(standard: JitShape? = nil, replacingGuest: Bool = false) {
         if let standard { jitStandard = standard }
+        // Hosted in AppNext, the automatic preparation is deferred to the
+        // first start (Android's `startOnJit`, the JIT test): preparing at
+        // open would answer the host's script and detach it before Windows
+        // can make its own request of the same session (`AppNextHosting`).
+        // The attachment is still read, so Home shows the session.
+        if AppNextHosting.isHosted {
+            refreshJit()
+            return
+        }
         guard let shape = (replacingGuest ? nil : jitGuestShape) ?? jitStandard else { return }
         askDebugger(for: shape)
     }
