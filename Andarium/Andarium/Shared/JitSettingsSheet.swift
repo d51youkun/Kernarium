@@ -30,10 +30,29 @@ struct JitSettingsSheet: View {
             List {
                 if AppNextHosting.isHosted {
                     Section {
-                        Label("AppNext の JIT で起動しています。ペアリングは不要です。Android / Windows の開始時に JIT が有効化されます。Windows を使う場合は、Android の開始や JIT テストより先に Windows を開始してください（同じ JIT セッションを使うため）。", systemImage: "bolt.fill")
-                            .font(.footnote)
+                        // The words follow the attachment as read now, not the
+                        // hosting alone: hosted without the host's session
+                        // attached is JIT off, and saying otherwise hid that.
+                        if model.jitStatus.debuggerAttached || model.jitStatus.region == .prepared {
+                            Label("AppNext の JIT セッションが接続されています。ペアリングは不要です。Android / Windows の開始時に JIT が有効化されます。Windows を使う場合は、Android の開始や JIT テストより先に Windows を開始してください（同じ JIT セッションを使うため）。", systemImage: "bolt.fill")
+                                .font(.footnote)
+                        } else {
+                            Label("AppNext 内で起動していますが、JIT セッションはまだ接続されていません。AppNext で Andarium の「JITで起動」をオンにして開き直してください。接続されるとこの表示が切り替わります。", systemImage: "bolt.slash.fill")
+                                .font(.footnote)
+                        }
+                        Text("判定: デバッガ接続 \(model.jitStatus.debuggerAttached ? "あり" : "なし") / 準備状態 \(String(describing: model.jitStatus.region))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     } header: {
                         Text("AppNext")
+                    }
+                    .task {
+                        // The host's session can land after the sheet opens;
+                        // keep the reading current while it shows.
+                        while !Task.isCancelled {
+                            model.refreshJit()
+                            try? await Task.sleep(for: .seconds(1))
+                        }
                     }
                 }
 
