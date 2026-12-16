@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 import Foundation
+import GuestHostCore
 
 /// Whether Andarium runs as a guest inside a LiveContainer-family host
 /// (AppNext), and what that changes about the JIT.

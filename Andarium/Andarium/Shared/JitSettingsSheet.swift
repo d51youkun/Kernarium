@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+import GuestHostCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -16,6 +17,14 @@ struct JitSettingsSheet: View {
     @State private var showingDeleteAlert = false
     @State private var pairingToDelete: JitPairingManager.PairingRecordInfo?
     @State private var importFailed = false
+
+    /// The attachment as read, for telling a session that has not landed
+    /// from one that has (`AppNextHosting`).
+    private var jitDiagnosis: String {
+        let attached: String = model.jitStatus.debuggerAttached ? "あり" : "なし"
+        let region: String = String(describing: model.jitStatus.region)
+        return "判定: デバッガ接続 " + attached + " / 準備状態 " + region
+    }
 
     private var pairingTypes: [UTType] {
         var types: [UTType] = [.propertyList, .data]
@@ -40,7 +49,7 @@ struct JitSettingsSheet: View {
                             Label("AppNext 内で起動していますが、JIT セッションはまだ接続されていません。AppNext で Andarium の「JITで起動」をオンにして開き直してください。接続されるとこの表示が切り替わります。", systemImage: "bolt.slash.fill")
                                 .font(.footnote)
                         }
-                        Text("判定: デバッガ接続 \(model.jitStatus.debuggerAttached ? "あり" : "なし") / 準備状態 \(String(describing: model.jitStatus.region))")
+                        Text(jitDiagnosis)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } header: {

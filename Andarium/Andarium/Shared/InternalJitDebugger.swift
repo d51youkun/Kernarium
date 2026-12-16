@@ -3,6 +3,7 @@
 import Combine
 import Darwin
 import Foundation
+import GuestHostCore
 import Network
 #if canImport(JitBridgeFFI)
 import JitBridgeFFI
