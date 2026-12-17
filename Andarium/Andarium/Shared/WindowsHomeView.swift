@@ -223,7 +223,7 @@ struct WindowsHomeView: View {
 
                     HStack {
                         if AppNextHosting.isHosted {
-                            Label("AppNext の JIT で起動中（ペアリング不要）。Windows は Android の開始や JIT テストより先に開始してください", systemImage: "bolt.fill")
+                            Label("AppNext の JIT で起動中（ペアリング不要）。開始時に実行可能メモリを確認します", systemImage: "bolt.fill")
                                 .font(.caption)
                                 .foregroundStyle(.green)
                         } else if pairingManager.activePairing?.isValid == true {
