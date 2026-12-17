@@ -954,15 +954,16 @@ final class AppModel {
     /// when it becomes the active application with Home showing, when Home's
     /// row appears, and at a start; never for Home while the guest runs.
     func prepareJitIfAttached(standard: JitShape? = nil, replacingGuest: Bool = false) {
-        // Hosted in AppNext, the automatic preparation is deferred to the
-        // first start (Android's start, the JIT test): preparing at open
-        // would answer the host's script and detach it before Windows can
-        // make its own request of the same session (`AppNextHosting`). The
-        // attachment is still read, so Home shows the session.
-        if AppNextHosting.isHosted {
-            refreshJit()
-            return
-        }
+        // Hosted in AppNext this must prepare at open, not at the first
+        // start: the host waits for its universal script to finish before
+        // it lets the guest launch, and the script finishes only when the
+        // guest answers its `brk` allocation request. Deferring the
+        // preparation to a start the host is still gating deadlocked the
+        // launch (the script timed out reading registers, detached, and
+        // Home then read no session). Windows no longer needs the session
+        // held open: its start gates on an executable-memory probe, which
+        // the region this preparation allocates satisfies after detach
+        // (`QemuRuntimeEngine`, `AppNextHosting`).
         jitCoordinator.prepareIfAttached(standard: standard, replacingGuest: replacingGuest)
     }
     /// Home's JIT row appearing: prepare as `prepareJitIfAttached` does, then
@@ -972,9 +973,9 @@ final class AppModel {
     /// around the guest launch, and the driver that reads the attachment can
     /// also arrive after the row -- and a single read at appearance left the
     /// row saying JIT is off for the whole session even though the session
-    /// was attached and a start would have used it. The watch only reads
-    /// (`refreshJit`); preparation still waits for the first start while
-    /// hosted, so Windows can still be the engine the session serves.
+    /// was attached and a start would have used it. When the attachment
+    /// lands, preparation runs at once (`prepareJitIfAttached`), hosted or
+    /// not, so the host's script is answered promptly.
     func watchJitAttachment() async {
         prepareJitIfAttached()
         for _ in 0..<180 {

@@ -221,15 +221,21 @@ final class QemuRuntimeEngine: ObservableObject {
         }
         #if os(iOS)
         // The JIT構成 toggle off is the slow path and needs no debugger.
-        // On, QEMU's code cache is prepared through the attached script,
-        // so the session must still be attached at this start: in AppNext
-        // that means starting Windows before Android or the JIT test has
-        // consumed and detached the session (`AppNextHosting`).
+        // On, what QEMU needs is executable memory, not an attachment:
+        // in AppNext the host's script allocates the JIT region at launch
+        // and detaches, so by the time Windows starts no debugger is
+        // attached (`P_TRACED` clear) yet the region stays usable. Gate
+        // on the executable-memory probe, which exercises exactly that,
+        // and say why it refused when it does. An attached session passes
+        // without probing: QEMU's own request is still served by it.
         if profile.enableJit, !InternalJitDebugger.isProcessTraced() {
-            lastError = AppNextHosting.isHosted
-                ? "JIT セッションが接続されていません。AppNext で Andarium の「JITで起動」をオンにして開き直し、Android の開始や JIT テストより先に Windows を開始してください。"
-                : "JIT が有効になっていません。JIT 設定の「内蔵JITを有効化」でデバッガをアタッチしてから再試行してください（ペアリングだけでは有効になりません）。"
-            return false
+            let probe = InternalJitDebugger.probeExecutableMemory()
+            if !probe.passed {
+                lastError = AppNextHosting.isHosted
+                    ? "JIT の実行可能メモリを使えません（\(probe.reason)）。AppNext で Andarium の「JITで起動」をオンにして開き直してください。"
+                    : "JIT が有効になっていません（\(probe.reason)）。JIT 設定の「内蔵JITを有効化」でデバッガをアタッチしてから再試行してください（ペアリングだけでは有効になりません）。"
+                return false
+            }
         }
         #endif
         guard let binaryURL = Self.qemuBinaryURL() else {

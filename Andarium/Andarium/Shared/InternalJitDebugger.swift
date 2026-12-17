@@ -177,11 +177,21 @@ final class InternalJitDebugger: ObservableObject {
     /// (`mov w0, #42; ret`), flip it executable and call it. Passing proves
     /// only that this process may execute generated code right now; it does
     /// not prove either guest engine used JIT for a workload.
+    ///
+    /// The probe deliberately does not gate on `P_TRACED`: after the host's
+    /// universal script has allocated the JIT region and detached (the
+    /// AppNext launch flow), no debugger is attached any more, yet the
+    /// allocated executable memory stays usable, and that is the state the
+    /// Windows start has to judge. Where no JIT was ever granted, the
+    /// executable `mmap` itself is refused and the probe reports that
+    /// refusal instead of executing anything, so it fails cleanly rather
+    /// than faulting.
     func runExecutableMemorySelfTest() {
         memoryTestStatus = .running
-        memoryTestStatus = Self.probeExecutableMemory()
+        let result = Self.probeExecutableMemory()
+        memoryTestStatus = result.passed
             ? .passed("共通JITテスト成功: 生成した ARM64 コードを実行できました (戻り値 42)。")
-            : .interpreterOnly("共通JITテスト: 実行可能メモリを使えませんでした。デバッガ未接続時は想定内です (P_TRACED=\(Self.isProcessTraced() ? 1 : 0))。")
+            : .interpreterOnly("共通JITテスト: 実行可能メモリを使えませんでした（\(result.reason)）。")
     }
 
     nonisolated private static func runtimeSymbol<T>(_ name: String, as type: T.Type) -> T? {
@@ -190,18 +200,31 @@ final class InternalJitDebugger: ObservableObject {
         return unsafeBitCast(raw, to: T.self)
     }
 
-    nonisolated private static func probeExecutableMemory() -> Bool {
-        // Executing a freshly written page on an untraced device process
-        // would fault instead of failing cleanly, so the call is made only
-        // where JIT is permitted: a traced process, the Simulator or macOS.
-        #if !targetEnvironment(simulator) && os(iOS)
-        guard isProcessTraced() else { return false }
-        #endif
+    /// The probe's outcome: whether generated code ran, and when it did
+    /// not, the step that refused and its errno, for the screens that gate
+    /// on it (the Windows start, the JIT sheet's diagnosis).
+    struct ExecutableMemoryProbe: Equatable, Sendable {
+        var passed: Bool
+        var reason: String
+    }
+
+    nonisolated static func probeExecutableMemory() -> ExecutableMemoryProbe {
         let size = Int(getpagesize())
         // MAP_JIT (0x0800) is not exposed to Swift as a named constant.
         let mapJit: Int32 = 0x0800
-        let addr = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | mapJit, -1, 0)
-        guard addr != MAP_FAILED, let addr else { return false }
+        // Ask for the executable mapping up front: a process that was
+        // never granted JIT is refused here with an errno, which is the
+        // clean failure. A process whose JIT region the script already
+        // allocated (attached or since detached) is granted it, and the
+        // write-protect toggle below is what makes the page writable.
+        let addr = mmap(
+            nil, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+            MAP_PRIVATE | MAP_ANON | mapJit, -1, 0)
+        guard addr != MAP_FAILED, let addr else {
+            return ExecutableMemoryProbe(
+                passed: false,
+                reason: "実行可能メモリの確保を拒否されました (errno \(errno))")
+        }
         defer { munmap(addr, size) }
 
         // pthread_jit_write_protect_np is marked unavailable to Swift on
@@ -212,7 +235,10 @@ final class InternalJitDebugger: ObservableObject {
         typealias ICacheInvalidateFn = @convention(c) (UnsafeMutableRawPointer?, Int) -> Void
         guard let writeProtect = Self.runtimeSymbol("pthread_jit_write_protect_np", as: WriteProtectFn.self),
               let icacheInvalidate = Self.runtimeSymbol("sys_icache_invalidate", as: ICacheInvalidateFn.self)
-        else { return false }
+        else {
+            return ExecutableMemoryProbe(
+                passed: false, reason: "JIT書き込み保護の切り替えを使えませんでした")
+        }
 
         writeProtect(0)
         let words: [UInt32] = [0x5280_0540, 0xD65F_03C0]
@@ -221,7 +247,10 @@ final class InternalJitDebugger: ObservableObject {
         icacheInvalidate(addr, size)
 
         typealias ProbeFn = @convention(c) () -> Int32
-        return unsafeBitCast(addr, to: ProbeFn.self)() == 42
+        let ran = unsafeBitCast(addr, to: ProbeFn.self)() == 42
+        return ExecutableMemoryProbe(
+            passed: ran,
+            reason: ran ? "" : "生成したコードの実行結果が一致しませんでした")
     }
 
 }
