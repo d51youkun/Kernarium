@@ -21,11 +21,13 @@ import GuestHostCore
 /// - The built-in debugger's relaunch must not run: it relaunches by
 ///   bundle identifier, which a guest does not have as an installed app,
 ///   and a second attach would fight the host's.
-/// - The automatic preparation at open is deferred to the first start.
-///   Preparing at open answers the script and sends the detach command,
-///   which ends the host's JIT session before Windows (QEMU) can make
-///   its own request of the same script; starting Android or Windows
-///   first lets that engine be the one the session serves.
+/// - The automatic preparation runs at open. The host gates the guest
+///   launch on its script finishing, and the script finishes only when
+///   the guest answers the `brk` allocation request, so deferring the
+///   preparation deadlocked the launch. Windows (QEMU) does not need the
+///   session held open for its own request: its start gates on an
+///   executable-memory probe instead of the attachment, and the region
+///   prepared here is what that probe exercises after detach.
 ///
 /// Detection is the environment the host sets for a guest: `LC_HOME_PATH`
 /// is the host's home, `HOME` is the guest container's. A standalone
@@ -44,9 +46,7 @@ nonisolated enum AppNextHosting {
     }
 
     /// Home's JIT status while hosted: the same states, with the step
-    /// naming the host's toggle instead of StikDebug, and the attached
-    /// state saying the session is ready for the first start rather than
-    /// preparation being under way (it is deferred on purpose, above).
+    /// naming the host's toggle instead of StikDebug.
     static func look(for status: JitStatus) -> JitStatusLook {
         switch status.state {
         case .active:
@@ -55,9 +55,9 @@ nonisolated enum AppNextHosting {
             return JitStatusLook(
                 symbol: "bolt.fill", tone: .on, title: JitStatusLook.onTitle,
                 step: String(
-                    localized: "Launched with AppNext JIT. It turns on when Android or Windows starts.",
+                    localized: "Launched with AppNext JIT.",
                     table: "JIT",
-                    comment: "Under JIT is on on Home while Andarium runs inside AppNext with its JIT session attached; the memory is prepared at the first start so the same session can serve Windows. AppNext and JIT are names and stay as they are."))
+                    comment: "Under JIT is on on Home while Andarium runs inside AppNext with its JIT session attached and the executable memory being prepared. AppNext and JIT are names and stay as they are."))
         case .off, .timedOut, .waiting:
             return JitStatusLook(
                 symbol: "bolt.slash.fill", tone: .off, title: JitStatusLook.offTitle,
