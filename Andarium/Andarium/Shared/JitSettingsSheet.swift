@@ -23,7 +23,14 @@ struct JitSettingsSheet: View {
     private var jitDiagnosis: String {
         let attached: String = model.jitStatus.debuggerAttached ? "あり" : "なし"
         let region: String = String(describing: model.jitStatus.region)
+        // The probe is the state Windows gates on: after the host's
+        // script detaches, attachment reads なし while the allocated
+        // executable memory is still usable, and only the probe tells
+        // that from a session that never landed.
+        let probe = InternalJitDebugger.probeExecutableMemory()
+        let memory: String = probe.passed ? "OK" : "NG（" + probe.reason + "）"
         return "判定: デバッガ接続 " + attached + " / 準備状態 " + region
+            + " / 実行可能メモリ " + memory
     }
 
     private var pairingTypes: [UTType] {
@@ -43,7 +50,7 @@ struct JitSettingsSheet: View {
                         // hosting alone: hosted without the host's session
                         // attached is JIT off, and saying otherwise hid that.
                         if model.jitStatus.debuggerAttached || model.jitStatus.region == .prepared {
-                            Label("AppNext の JIT セッションが接続されています。ペアリングは不要です。Android / Windows の開始時に JIT が有効化されます。Windows を使う場合は、Android の開始や JIT テストより先に Windows を開始してください（同じ JIT セッションを使うため）。", systemImage: "bolt.fill")
+                            Label("AppNext の JIT が有効です。ペアリングは不要で、Android / Windows のどちらから開始しても JIT が使えます。", systemImage: "bolt.fill")
                                 .font(.footnote)
                         } else {
                             Label("AppNext 内で起動していますが、JIT セッションはまだ接続されていません。AppNext で Andarium の「JITで起動」をオンにして開き直してください。接続されるとこの表示が切り替わります。", systemImage: "bolt.slash.fill")
