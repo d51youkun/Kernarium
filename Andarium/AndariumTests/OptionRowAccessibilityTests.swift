@@ -19,7 +19,7 @@ import UIKit
 @MainActor
 @Suite(.serialized)
 struct OptionRowAccessibilityTests {
-    private static let title = "Bluetooth LE"
+    private static let title = "Camera"
     private static let hint = "The hint."
 
     /// What the test's controls were set to.
@@ -36,9 +36,8 @@ struct OptionRowAccessibilityTests {
 
         var body: some View {
             OptionRow(
-                title: OptionRowAccessibilityTests.title, detail: note,
-                detailAction: noteIsButton ? { switches.notePresses += 1 } : nil,
-                asset: BluetoothRow.iconAsset
+                title: OptionRowAccessibilityTests.title, symbol: "camera.fill", detail: note,
+                detailAction: noteIsButton ? { switches.notePresses += 1 } : nil
             ) {
                 Toggle(OptionRowAccessibilityTests.title, isOn: Binding(get: { switches.on }, set: { switches.on = $0 }))
                     .labelsHidden()
@@ -105,13 +104,15 @@ struct OptionRowAccessibilityTests {
     }
 
     /// The note, in a language's own script, and what joins it to the title in
-    /// the label: SwiftUI's own, the ideographic comma in Japanese and Chinese.
+    /// the label: SwiftUI's own, the ideographic comma in Japanese and Chinese and, in Arabic, the right-to-left
+    /// mark and the Arabic comma.
     private static let languages: [(language: String, note: String, joint: String)] = [
         ("en", "The note.", ", "),
         ("ja", "\u{8AAC}\u{660E}\u{3067}\u{3059}\u{3002}", "\u{3001}"),
         ("zh-Hans", "\u{8BF4}\u{660E}\u{6587}\u{5B57}\u{3002}", "\u{3001}"),
         ("zh-Hant", "\u{8AAA}\u{660E}\u{6587}\u{5B57}\u{3002}", "\u{3001}"),
         ("es", "La nota.", ", "),
+        ("ar", "الملاحظة.", "\u{200F}\u{060C} "),
     ]
 
     @Test(arguments: languages)
@@ -171,8 +172,6 @@ struct OptionRowAccessibilityTests {
                 version: "17", release: "r2", kernel: "Linux 6.18", architecture: "arm64, 4 KiB pages", appVersion: "1"),
             capabilities: .device, createRequirementBytes: 1)
         model.driver = StubDriver(plan: .normal)
-        model.bluetoothReleaseOffers = true
-        model.bluetoothLE = .on
         return model
     }
 
@@ -185,12 +184,12 @@ struct OptionRowAccessibilityTests {
         refused.locationAuthorization = .denied
         refused.microphoneState = .denied
         refused.cameraAccess = .denied
-        refused.bluetoothAccess = .denied
+        refused.session.localNetworkRefused = true
         let expected = [
             "\(LocationWords.denied), \(LocationWords.title)",
             "\(CapabilityWords.microphoneDenied), Microphone",
             "\(CameraWords.denied), \(CameraWords.title)",
-            "\(BluetoothWords.denied), \(BluetoothWords.title)",
+            "\(LocationWords.denied), \(LocalDiscoveryWords.title)",
         ]
         let controller = hosting(CapabilitiesSection().environment(refused), in: lease)
         let seen = await eventually {

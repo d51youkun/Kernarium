@@ -3,12 +3,14 @@
 import Foundation
 
 /// The Display sheet's "120 Hz": whether the next Android start asks
-/// for a 120 Hz display. Off is the default and the display is what it has
-/// always been. The choice lasts across launches. A display that is 120 Hz is
-/// fixed at the start, so a change applies when Android next starts.
+/// for a 120 Hz display. On is the default in this fork (the target iPad
+/// Pro's ProMotion screen is the point of the performance work), so a
+/// person who never opens the sheet gets it; turning it off is kept. The
+/// choice lasts across launches. A display that is 120 Hz is fixed at the
+/// start, so a change applies when Android next starts.
 public struct HighRefreshPreference {
     /// The stored value's key in the defaults database; a missing value is the
-    /// default, off.
+    /// default, on.
     public static let key = "andarium.highRefresh"
 
     private let defaults: UserDefaults
@@ -17,8 +19,8 @@ public struct HighRefreshPreference {
         self.defaults = defaults
     }
 
-    /// The last value kept; off until one is.
-    public var isOn: Bool { defaults.object(forKey: Self.key) as? Bool ?? false }
+    /// The last value kept; on until one is.
+    public var isOn: Bool { defaults.object(forKey: Self.key) as? Bool ?? true }
 
     public func keep(_ on: Bool) {
         defaults.set(on, forKey: Self.key)

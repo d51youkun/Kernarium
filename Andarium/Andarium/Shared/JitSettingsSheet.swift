@@ -50,7 +50,7 @@ struct JitSettingsSheet: View {
                         // hosting alone: hosted without the host's session
                         // attached is JIT off, and saying otherwise hid that.
                         if model.jitStatus.debuggerAttached || model.jitStatus.region == .prepared {
-                            Label("AppNext の JIT が有効です。ペアリングは不要で、Android / Windows のどちらから開始しても JIT が使えます。", systemImage: "bolt.fill")
+                            Label("AppNext の JIT が有効です。ペアリングは不要で、Android を開始すると JIT が使えます。", systemImage: "bolt.fill")
                                 .font(.footnote)
                         } else {
                             Label("AppNext 内で起動していますが、JIT セッションはまだ接続されていません。AppNext で Andarium の「JITで起動」をオンにして開き直してください。接続されるとこの表示が切り替わります。", systemImage: "bolt.slash.fill")
