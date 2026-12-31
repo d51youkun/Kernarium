@@ -1892,9 +1892,9 @@ final class AppModel {
         resolutionLayout.map { ($0.width, $0.height) }
     }
     /// The Display sheet's "120 Hz": whether the next Android start asks
-    /// for a 120 Hz display. Off is the default. Kept for the install
-    /// (`HighRefreshPreference`).
-    var highRefreshOn = false
+    /// for a 120 Hz display. On is the default in this fork. Kept for the
+    /// install (`HighRefreshPreference`).
+    var highRefreshOn = true
     /// The launch decided it (automation): the value belongs to that run and
     /// is not kept.
     var highRefreshDecidedByLaunch = false
@@ -1921,6 +1921,38 @@ final class AppModel {
     func setHighRefresh(_ on: Bool) {
         guard on != highRefreshOn else { return }
         highRefreshOn = on
+    }
+
+    /// A one-tap performance preset (Home's Performance section): the
+    /// guest's vCPUs and memory, the 120 Hz display and the heat limit
+    /// together, sized from the host's own memory policy so no preset
+    /// asks for more than the safe size. Everything applies at the next
+    /// Android start; the person's own later edits stand until a preset
+    /// is picked again.
+    enum PerformancePreset: CaseIterable {
+        case maximum, balanced, powerSaving
+    }
+
+    func applyPerformancePreset(_ preset: PerformancePreset) {
+        guard var guest else { return }
+        switch preset {
+        case .maximum:
+            guest.cores = host.processorCount
+            guest.memoryMiB = host.memory.safeMemoryMiB(vCPUs: guest.cores)
+            setHighRefresh(true)
+            setHeatLimit(false)
+        case .balanced:
+            guest.cores = host.processorCount
+            guest.memoryMiB = host.memory.defaultMemoryMiB(vCPUs: guest.cores)
+            setHighRefresh(true)
+            setHeatLimit(true)
+        case .powerSaving:
+            guest.cores = max(2, host.processorCount / 2)
+            guest.memoryMiB = host.memory.defaultMemoryMiB(vCPUs: guest.cores)
+            setHighRefresh(false)
+            setHeatLimit(true)
+        }
+        self.guest = guest
     }
     /// What this run's display is: the runtime granted the 120 Hz display, or
     /// did not (it checks the screen, the host and the size once at the start,

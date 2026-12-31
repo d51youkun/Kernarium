@@ -879,6 +879,11 @@ struct HomePerformanceSection: View {
                                 model.jitRowFocusPending = false
                             }
                     }
+                    HomeGroup {
+                        PerformancePresetRow()
+                    } footer: {
+                        EmptyView()
+                    }
                     if model.jitAvailable {
                         HomeGroup {
                             JitRow()
@@ -1000,5 +1005,50 @@ struct BackupSection: View {
             }
             .id("backup")
         }
+    }
+}
+
+
+/// The fork's performance preset: one menu that sets the guest's vCPUs
+/// and memory, the 120 Hz display and the heat limit together
+/// (`AppModel.applyPerformancePreset`). The detail line states what the
+/// guest will start with now; a pick applies at the next Android start.
+private struct PerformancePresetRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        OptionRow(
+            title: String(localized: "Performance preset"),
+            symbol: "gauge.with.dots.needle.100percent",
+            detail: detail
+        ) {
+            Menu {
+                Button(String(localized: "Maximum performance")) {
+                    model.applyPerformancePreset(.maximum)
+                }
+                Button(String(localized: "Balanced")) {
+                    model.applyPerformancePreset(.balanced)
+                }
+                Button(String(localized: "Power saving")) {
+                    model.applyPerformancePreset(.powerSaving)
+                }
+            } label: {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
+            }
+            .accessibilityIdentifier("performance-preset-menu")
+        }
+    }
+
+    private var detail: String {
+        guard let guest = model.guest else { return "" }
+        var parts = [CountWords.vcpus(guest.cores)]
+        if guest.memoryMiB > 0 { parts.append(Formats.size(mib: guest.memoryMiB)) }
+        if model.highRefreshOn { parts.append("120 Hz") }
+        parts.append(String(localized: "Applies at the next Android start"))
+        return MixedDirectionText.line(parts)
     }
 }

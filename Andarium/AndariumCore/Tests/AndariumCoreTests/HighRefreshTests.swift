@@ -93,12 +93,12 @@ struct HighRefreshPreferenceTests {
         return body(defaults)
     }
 
-    @Test func aFreshInstallIsOff() {
+    @Test func aFreshInstallIsOn() {
         withDefaults { defaults in
             let preference = HighRefreshPreference(defaults: defaults)
-            #expect(!preference.isOn)
+            #expect(preference.isOn)
             let start = preference.launch(automated: false)
-            #expect(!start.isOn)
+            #expect(start.isOn)
             #expect(start.keepsChanges)
         }
     }

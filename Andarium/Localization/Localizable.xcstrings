@@ -58,6 +58,28 @@
         }
       }
     },
+    "Applies at the next Android start": {
+      "comment": "Home Performance preset (fork).",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次回のAndroid起動から有効"
+          }
+        }
+      }
+    },
+    "Balanced": {
+      "comment": "Home Performance preset (fork).",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バランス"
+          }
+        }
+      }
+    },
     "Change resolution": {
       "comment": "What VoiceOver says for the Change button of the Resolution row.",
       "localizations": {
@@ -136,6 +158,17 @@
         }
       }
     },
+    "Maximum performance": {
+      "comment": "Home Performance preset (fork).",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大性能"
+          }
+        }
+      }
+    },
     "Open APK…": {
       "comment": "Home's button that picks an app file: Android starts, the app is installed and then opened.",
       "localizations": {
@@ -155,6 +188,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "打開APK…"
+          }
+        }
+      }
+    },
+    "Performance preset": {
+      "comment": "Home Performance preset (fork).",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パフォーマンス設定"
+          }
+        }
+      }
+    },
+    "Power saving": {
+      "comment": "Home Performance preset (fork).",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "省電力"
           }
         }
       }
