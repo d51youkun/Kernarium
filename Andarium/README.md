@@ -4,16 +4,13 @@ Andarium is the iOS application that runs one Android (LineageOS 24, Android
 17) guest at a time on the Darwin runtime. Android ships inside the app; the
 user keeps one or more virtual machines, and creates, sizes and erases the
 guest of each. [Kernarium](../Kernarium/README.md) stays
-the developer application for Linux guests and Android bundles. The OS
-chooser also exposes an experimental ARM64 system-emulation path using QEMU
-and EDK2, separate from Android. Windows installation media is imported by
-the user, is never embedded in an IPA or a public package, and a profile
-boots only the installer it explicitly selected. No QEMU framework ships in
-the release build, so that path offers VM settings and media import only
-until an engine is bundled. QEMU's display and input are carried over a
-private Unix socket. Pairing settings are shared; the runtime JIT diagnostic
-checks the Android runtime, and a separate executable-memory probe checks
-the process-wide JIT base both paths rely on. Andarium also runs on Apple
+the developer application for Linux guests and Android bundles. Windows and the
+other-OS guests were removed in fork 1.4.0: Android is the only guest, Home
+opens directly on it, and no QEMU or EDK2 bundle ships in the IPA. The
+MultiOS/QEMU source and any saved profiles remain in the tree and on disk
+untouched, so the path can return later. Pairing settings are shared; the
+runtime JIT diagnostic checks the Android runtime, and a separate
+executable-memory probe checks the process-wide JIT base. Andarium also runs on Apple
 silicon Macs in Designed for iPad mode (macOS 27.0 minimum via
 `LSMinimumSystemVersion`) and builds for the iOS Simulator, where the guest
 renders on the CPU for UI tests
