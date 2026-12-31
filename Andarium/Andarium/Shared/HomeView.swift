@@ -8,6 +8,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     /// The notes zoom out of the ribbon and back into it.
     @Namespace private var whatsNewZoom
     let hints: ScreenHints
@@ -39,6 +40,7 @@ struct HomeView: View {
                                 scrollOnAppear(proxy)
                             }
                         }
+                        .readAfterStart()
                         .safeAreaBar(edge: .bottom) { startBar(wide: wide) }
                     } else {
                         WelcomeView()
@@ -106,9 +108,11 @@ struct HomeView: View {
         .microphoneAccessAlert()
         .locationAccessAlert()
         .cameraAccessAlert()
-        .bluetoothAccessAlert()
+        .localNetworkAccessAlert()
         .rootWarningAlert()
         .rootSafeStartAlert()
+        .faceIDQuestions()
+        .clipboardSetupSheet()
         .virtualMachineAlerts()
         .alert("Erase virtual machine?", isPresented: $model.confirmingErase) {
             Button("Erase virtual machine", role: .destructive) { model.erase() }
@@ -135,10 +139,19 @@ struct HomeView: View {
             Text(KeyStoreWords.words(for: pending.refusal).body)
         }
         .alert(StartSpaceWords.title, isPresented: $model.startBlocked) {
+            // Snapshots hold space: where there are some, managing them is the way to more.
+            if !model.snapshots.isEmpty {
+                Button(SnapshotWords.manageAccessibility) {
+                    model.sheet = model.machines == nil ? .snapshots : .profiles
+                }
+            }
             Button("OK", role: .cancel) {}
         } message: {
-            Text(StartSpaceWords.message(
-                neededBytes: Limits.startReserveBytes, freeBytes: model.host.freeStorageBytes, device: model.host.name).keepingTogether)
+            Text(
+                SnapshotWords.lowSpaceText(
+                    hasSnapshots: !model.snapshots.isEmpty,
+                    startReserve: Formats.size(bytes: model.startBlockedNeededBytes), device: model.host.name
+                ).keepingTogether)
         }
         .alert(StorageSizeWords.largest(gib: model.largestStorageGiB), isPresented: $model.largestStorageSizeShowing) {
             Button("OK", role: .cancel) {}
@@ -170,6 +183,7 @@ struct HomeView: View {
             .padding(.top, 8)
             .padding(.bottom, 20)
         }
+        .readAfterStart()
         .safeAreaBar(edge: .bottom) { startBar(wide: false) }
         let second = ScrollViewReader { proxy in
             ScrollView {
@@ -191,12 +205,25 @@ struct HomeView: View {
                 scrollOnAppear(proxy)
             }
         }
+        .readAfterStart()
         if pages.upright {
+            // The fold is the display's own: the left page is `pages.first` wide in every language. A language
+            // that reads right to left puts the page read first on the right, so the pages swap places.
+            let reversed = layoutDirection == .rightToLeft
             HStack(spacing: 0) {
-                first.frame(width: pages.first)
+                if reversed {
+                    second.readingDirection(layoutDirection).frame(width: pages.first)
+                } else {
+                    first.frame(width: pages.first)
+                }
                 Color.clear.frame(width: pages.gap)
-                second.frame(width: pages.second)
+                if reversed {
+                    first.readingDirection(layoutDirection).frame(width: pages.second)
+                } else {
+                    second.frame(width: pages.second)
+                }
             }
+            .physicalSides()
         } else {
             VStack(spacing: 0) {
                 first.frame(height: pages.first)
@@ -278,14 +305,16 @@ struct HomeView: View {
     @ViewBuilder
     private var developmentSections: some View {
         HomePerformanceSection()
+        #if !NO_BACKGROUND_MODES
         BackgroundSection()
+        #endif
     }
 
     /// Capabilities, Root and Backup: what the guest may use.
     @ViewBuilder
     private var guestSections: some View {
         CapabilitiesSection()
-        RootSection()
+        SecuritySection()
         BackupSection()
     }
 
@@ -329,7 +358,7 @@ struct HomeView: View {
                 symbol: "externaldrive.badge.exclamationmark", color: .orange,
                 title: String(localized: "\(Formats.size(bytes: model.host.freeStorageBytes)) free on this \(model.host.name)"),
                 text: SnapshotWords.lowSpaceText(
-                    hasSnapshots: model.snapshots.count > 0, startReserve: Formats.size(bytes: Limits.startReserveBytes),
+                    hasSnapshots: !model.snapshots.isEmpty, startReserve: Formats.size(bytes: model.nextStartReserveBytes),
                     device: model.host.name)
             )
         }
@@ -394,9 +423,16 @@ struct HomeView: View {
                     onClose: { withAnimation { model.notice = nil } }
                 )
             case .sessionEnded(let ended):
+                let asking = model.offersSendFeedback ? ended.textAskingForFeedback : nil
                 NoticeCard(
                     symbol: "exclamationmark.triangle.fill", color: .orange,
-                    title: ended.title, text: ended.text,
+                    title: ended.title, text: asking ?? ended.text,
+                    action: asking.map { _ in
+                        NoticeAction(
+                            label: String(localized: "Send feedback", table: "Feedback"),
+                            identifier: "home-crash-send-feedback",
+                            perform: { model.openSendFeedback() })
+                    },
                     onClose: { withAnimation { model.notice = nil } }
                 )
             }
@@ -423,9 +459,16 @@ struct HomeView: View {
                 .transition(
                     reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
                 )
+                // VoiceOver reads it after the content, as it did before Start came first.
+                .accessibilityElement(children: .contain)
+                .accessibilitySortPriority(-2)
             }
             OpenApkButton { pickingApk = true }
             StartButton()
+            if model.carriesNoSystem {
+                NoSystemNote()
+                    .accessibilityIdentifier("home-start-blocked")
+            }
         }
         .documentCopyPicker(isPresented: $pickingApk, types: InstallRefusal.pickerTypes) { result in
             switch result {
@@ -460,6 +503,14 @@ struct HomeView: View {
     }
 }
 
+private extension View {
+    /// VoiceOver reads this part of Home after Start, which follows the title in its order: the
+    /// button stays at the foot of the screen, and a person who opens Home reaches it first.
+    func readAfterStart() -> some View {
+        accessibilityElement(children: .contain).accessibilitySortPriority(-1)
+    }
+}
+
 /// The main action starts Android normally.
 struct StartButton: View {
     @Environment(AppModel.self) private var model
@@ -490,7 +541,7 @@ struct StartButton: View {
 
     private var blocked: Bool {
         model.testingJit || !model.plan.allowsStart || !model.host.runsGuestGraphics
-            || model.jitCoordinator.startWaitsForStikDebug
+            || model.carriesNoSystem || model.jitCoordinator.startWaitsForStikDebug
     }
 
     private var title: String {
@@ -594,17 +645,35 @@ struct IconTile: View {
     }
 }
 
+/// Why Start and Set up virtual machine are off in a copy that carries no system: the alert at launch says it once,
+/// this stays.
+private struct NoSystemNote: View {
+    var body: some View {
+        Text(
+            "Install Andarium again to set up a virtual machine. Any existing virtual machine is erased if you delete Andarium first."
+        )
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// First launch: there is no guest yet.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         // While the device is bent a half can be shorter than the column: it
-        // scrolls only then, unless there are profiles. With their capsule and
-        // a card the column can be taller than the smallest iPhone, so it
-        // scrolls there too, and keeps its place while it fits.
+        // scrolls only then, unless there are profiles or a notice card. With
+        // those the column can be taller than the smallest iPhone, more so in
+        // a language with longer words, so it scrolls there too, and keeps its
+        // place while it fits.
         column
-            .scrollsWhenTall(always: model.machines != nil)
+            .scrollsWhenTall(
+                always: model.machines != nil || model.entitlementNoticeShowing != nil || !model.host.runsGuestGraphics
+                    || model.carriesNoSystem
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onCardHalf(.welcome)
     }
@@ -645,8 +714,14 @@ struct WelcomeView: View {
                     .frame(width: 220, height: 50)
             }
             .buttonStyle(.glassProminent)
-            .disabled(!model.host.runsGuestGraphics)
+            .disabled(!model.host.runsGuestGraphics || model.carriesNoSystem)
             .padding(.top, 28)
+            if model.carriesNoSystem {
+                NoSystemNote()
+                    .frame(maxWidth: 400)
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("welcome-setup-blocked")
+            }
             // A first start can be of another profile: the way to the others.
             ProfileLaunchCapsule()
                 .frame(maxWidth: 400)
@@ -862,6 +937,8 @@ struct EraseCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A copy with no usable system cannot delete the guest's files (`AppModel.erase`).
+        .disabled(model.carriesNoSystem)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 26))
     }
 }

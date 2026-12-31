@@ -24,6 +24,8 @@ struct ThermalNoticeBanner: View {
         .padding(.horizontal, 24)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("thermal-notice")
+        .turnedSlot(.thermal)
+        .announcedNotice(ThermalNotice.text)
     }
 
     private func banner(oneLine: Bool) -> some View {
@@ -37,7 +39,7 @@ struct ThermalNoticeBanner: View {
                     Text(ThermalNotice.text)
                         .noticeTitleText()
                         .fixedSize(horizontal: oneLine, vertical: true)
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
