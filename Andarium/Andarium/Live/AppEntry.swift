@@ -41,7 +41,11 @@ struct AppEntry {
 
     /// The live application opens no screen directly.
     var hints: ScreenHints { ScreenHints() }
-    var offersOSSelection: Bool { announcesWhatsNew }
+    /// Windows and the other-OS guests were removed in 1.4.0 so Android is
+    /// the whole application: no OS selection is offered and Home opens
+    /// directly. The guest code and any saved MultiOS profiles stay on
+    /// disk untouched, so the selection can return by restoring this.
+    var offersOSSelection: Bool { false }
 
     /// What the arguments, the environment and the choice for the next start
     /// say this launch is.
