@@ -1939,16 +1939,22 @@ final class AppModel {
         case .maximum:
             guest.cores = host.processorCount
             guest.memoryMiB = host.memory.safeMemoryMiB(vCPUs: guest.cores)
+            // 1.5 draws 56% of the native pixels on an 11-inch iPad Pro,
+            // which is the single largest GPU saving, and its size always
+            // carries 120 Hz in the EDID.
+            chooseResolution(.factor(1.5))
             setHighRefresh(true)
             setHeatLimit(false)
         case .balanced:
             guest.cores = host.processorCount
             guest.memoryMiB = host.memory.defaultMemoryMiB(vCPUs: guest.cores)
+            chooseResolution(.native)
             setHighRefresh(true)
             setHeatLimit(true)
         case .powerSaving:
             guest.cores = max(2, host.processorCount / 2)
             guest.memoryMiB = host.memory.defaultMemoryMiB(vCPUs: guest.cores)
+            chooseResolution(.factor(1.0))
             setHighRefresh(false)
             setHeatLimit(true)
         }
