@@ -90,6 +90,24 @@ dependencies/build-ios-network.sh --platform ios
 cmake --preset kernarium-ios-device-android
 cmake --build --preset kernarium-ios-device-android
 Kernarium/scripts/package-ios-frameworks.sh --runtimes android
+# The accepted graphics-pipeline recording (prewarm) is not in the
+# upstream prebuilt archives; upstream ships it inside its IPA. The fork
+# keeps the accepted file in Andarium/prewarm/ and installs it where the
+# staging script looks, verifying it against the tracked descriptor.
+prewarm_env=android/lineage-24/metadata/accepted-prewarm.env
+if [[ -f $prewarm_env ]]; then
+    prewarm_id=$(descriptor_field "$prewarm_env" LINEAGE24_ACCEPTED_PREWARM_RELEASE_ID)
+    prewarm_sha=$(sed -n "s/^LINEAGE24_ACCEPTED_PREWARM_SHA256='\([a-f0-9]*\)'$/\1/p" "$prewarm_env")
+    prewarm_src="Andarium/prewarm/$prewarm_id.jsonl"
+    [[ -f $prewarm_src ]] || {
+        echo "Missing accepted prewarm recording: $prewarm_src" >&2
+        echo "Extract andarium-system/prewarm.jsonl from the upstream IPA for this release." >&2
+        exit 1
+    }
+    printf '%s  %s\n' "$prewarm_sha" "$prewarm_src" | shasum -a 256 -c -
+    mkdir -p .build/android/prewarm
+    cp "$prewarm_src" ".build/android/prewarm/$prewarm_id.jsonl"
+fi
 python3 -B Andarium/scripts/stage-system-image.py
 if [[ -f Andarium/scripts/build-pairing-bridge.sh ]]; then
     bash Andarium/scripts/build-pairing-bridge.sh
